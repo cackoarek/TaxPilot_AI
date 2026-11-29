@@ -167,40 +167,40 @@ def render_markdown(text: str, header_shift: int = 0) -> Markup:
                     table_rows.append(cells)
                     i += 1
 
-                    tbl_html = [
-                        '<div class="overflow-x-auto my-4 rounded-xl border border-slate-200 shadow-2xs">',
-                        '  <table class="w-full text-xs text-left divide-y divide-slate-200 bg-white border-collapse">',
-                        '    <thead class="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] tracking-wider">',
-                        "      <tr>",
-                    ]
-                    for idx, h in enumerate(header_cells):
+                tbl_html = [
+                    '<div class="overflow-x-auto my-4 rounded-xl border border-slate-200 shadow-2xs">',
+                    '  <table class="w-full text-xs text-left divide-y divide-slate-200 bg-white border-collapse">',
+                    '    <thead class="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] tracking-wider">',
+                    "      <tr>",
+                ]
+                for idx, h in enumerate(header_cells):
+                    align = alignments[idx] if idx < len(alignments) else "text-left"
+                    tbl_html.append(f'        <th class="p-3 {align} whitespace-nowrap">{h}</th>')
+                tbl_html.append("      </tr>")
+                tbl_html.append("    </thead>")
+                tbl_html.append('    <tbody class="divide-y divide-slate-100 font-mono text-xs">')
+
+                for row in table_rows:
+                    # Wyróżnienie wiersza sumy rocznej / YTD
+                    row_text = " ".join(row).upper()
+                    is_sum_row = "SUMA" in row_text or "RAZEM" in row_text or "TOTAL" in row_text
+                    tr_cls = (
+                        "bg-slate-50/90 font-bold border-t-2 border-slate-300 text-slate-900"
+                        if is_sum_row
+                        else "hover:bg-slate-50/80 transition-colors text-slate-700"
+                    )
+
+                    tbl_html.append(f'      <tr class="{tr_cls}">')
+                    for idx, cell in enumerate(row):
                         align = alignments[idx] if idx < len(alignments) else "text-left"
-                        tbl_html.append(f'        <th class="p-3 {align} whitespace-nowrap">{h}</th>')
+                        tbl_html.append(f'        <td class="p-3 {align} whitespace-nowrap">{cell}</td>')
                     tbl_html.append("      </tr>")
-                    tbl_html.append("    </thead>")
-                    tbl_html.append('    <tbody class="divide-y divide-slate-100 font-mono text-xs">')
 
-                    for row in table_rows:
-                        # Wyróżnienie wiersza sumy rocznej / YTD
-                        row_text = " ".join(row).upper()
-                        is_sum_row = "SUMA" in row_text or "RAZEM" in row_text or "TOTAL" in row_text
-                        tr_cls = (
-                            "bg-slate-50/90 font-bold border-t-2 border-slate-300 text-slate-900"
-                            if is_sum_row
-                            else "hover:bg-slate-50/80 transition-colors text-slate-700"
-                        )
-
-                        tbl_html.append(f'      <tr class="{tr_cls}">')
-                        for idx, cell in enumerate(row):
-                            align = alignments[idx] if idx < len(alignments) else "text-left"
-                            tbl_html.append(f'        <td class="p-3 {align} whitespace-nowrap">{cell}</td>')
-                        tbl_html.append("      </tr>")
-
-                    tbl_html.append("    </tbody>")
-                    tbl_html.append("  </table>")
-                    tbl_html.append("</div>")
-                    output_html.append("\n".join(tbl_html))
-                    continue
+                tbl_html.append("    </tbody>")
+                tbl_html.append("  </table>")
+                tbl_html.append("</div>")
+                output_html.append("\n".join(tbl_html))
+                continue
 
         # Sprawdzenie nagłówków Markdown (####, ###, ##, #)
         if line_stripped.startswith("#### "):
