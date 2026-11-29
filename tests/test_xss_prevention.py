@@ -151,12 +151,32 @@ class TestXSSPrevention(unittest.TestCase):
             "| **SUMA** | - | **100.00 zł** | [Panel](https://safe.local) |\n"
         )
         rendered = str(render_markdown(md_table))
+        self.assertEqual(rendered.count("<table"), 1)
+        self.assertEqual(rendered.count("<tr class="), 2)
         self.assertIn("<table", rendered)
         self.assertNotIn("<script>", rendered)
         self.assertNotIn("<img", rendered)
         self.assertIn("&lt;script&gt;steal()&lt;/script&gt;", rendered)
         self.assertIn("&lt;img src=x onerror=alert(1)&gt;", rendered)
         self.assertIn('<a href="https://safe.local"', rendered)
+
+    def test_render_markdown_multi_row_table_renders_single_table_and_following_paragraph(self):
+        """Weryfikuje, że tabela wielowierszowa renderuje się dokładnie raz bez duplikacji i bez utraty kolejnego akapitu."""
+        md = (
+            "| Pozycja | Kwota | Termin |\n"
+            "|---|---|---|\n"
+            "| ZUS | 1 850,00 zł | 2026-11-20 |\n"
+            "| PIT-28 | 2 400,00 zł | 2026-11-20 |\n"
+            "| VAT-7 | 1 100,00 zł | 2026-11-25 |\n"
+            "Podsumowanie po tabeli."
+        )
+        rendered = str(render_markdown(md, header_shift=1))
+        self.assertEqual(rendered.count("<table"), 1)
+        self.assertEqual(rendered.count("<thead"), 1)
+        self.assertEqual(rendered.count("<tbody"), 1)
+        self.assertEqual(rendered.count("<tr class="), 3)
+        self.assertNotIn('<p class="mb-2 text-xs text-slate-700 leading-relaxed">| Pozycja |', rendered)
+        self.assertIn("Podsumowanie po tabeli.", rendered)
 
     def test_is_safe_url_helper(self):
         """Sprawdza reguły walidacji URL pod kątem bezpieczeństwa."""
