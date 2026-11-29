@@ -7,6 +7,7 @@ inicjuje sesję z wymogiem zapoznania się z plikiem AGENTS.md oraz utrzymuje ci
 
 import asyncio
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -17,6 +18,33 @@ from src.web.config import BASE_DIR, find_agy_binary
 from src.web.services.llm.base import BaseLLMProvider, ChatMessage
 
 logger = get_logger("taxpilot.llm.antigravity")
+
+_SAFE_MODEL_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$")
+_SAFE_CONV_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$")
+
+
+def sanitize_model_name(model: Optional[str]) -> Optional[str]:
+    """Waliduje nazwę modelu białą listą znaków (ochrona przed wstrzyknięciem flag CLI)."""
+    if model is None:
+        return None
+    cleaned = model.strip()
+    if not cleaned:
+        return None
+    if not _SAFE_MODEL_RE.fullmatch(cleaned):
+        raise ValueError(f"Nieprawidłowa nazwa modelu LLM: {cleaned!r}")
+    return cleaned
+
+
+def sanitize_conversation_id(conv_id: Optional[str]) -> Optional[str]:
+    """Waliduje identyfikator konwersacji białą listą znaków."""
+    if conv_id is None:
+        return None
+    cleaned = str(conv_id).strip()
+    if not cleaned:
+        return None
+    if not _SAFE_CONV_ID_RE.fullmatch(cleaned):
+        raise ValueError(f"Nieprawidłowy identyfikator sesji konwersacji: {cleaned!r}")
+    return cleaned
 
 SYSTEM_AGENTS_INSTRUCTION = (
     "Pracujesz jako asystent podatkowo-księgowy TaxPilot AI w katalogu projektu. "
@@ -284,19 +312,75 @@ class AntigravityProvider(BaseLLMProvider):
 
     def is_configured(self) -> bool:
         """Sprawdza czy binarz 'agy' jest dostępny i wykonywalny."""
+        if any(c in self._binary_path for c in ("\x00", "\r", "\n")):
+            return False
         resolved = shutil.which(self._binary_path)
         if resolved:
-            return True
+            return not resolved.lower().endswith((".cmd", ".bat"))
         p = Path(self._binary_path)
-        if p.exists() and (os.access(p, os.X_OK) or (os.name == "nt" and p.suffix.lower() in (".exe", ".cmd", ".bat"))):
-            return True
+        if p.exists() and (os.access(p, os.X_OK) or (os.name == "nt" and p.suffix.lower() == ".exe")):
+            return not str(p).lower().endswith((".cmd", ".bat"))
         # Spróbuj dynamicznie odnaleźć binarkę tylko jeśli podano domyślnie 'agy' lub 'agy.exe'
         if self._binary_path in ("agy", "agy.exe"):
             dynamic_path = find_agy_binary()
-            if dynamic_path:
+            if dynamic_path and not dynamic_path.lower().endswith((".cmd", ".bat")):
                 self._binary_path = dynamic_path
                 return True
         return False
+
+    def _resolve_safe_binary(self) -> str:
+        """Waliduje i zwraca bezpieczną ścieżkę pliku wykonywalnego agy (bez skryptów .cmd/.bat)."""
+        raw_bin = self._binary_path or ""
+        if not raw_bin or any(c in raw_bin for c in ("\x00", "\r", "\n")):
+            raise ValueError("Nieprawidłowa ścieżka pliku wykonywalnego agy.")
+        resolved = shutil.which(raw_bin)
+        if not resolved and raw_bin in ("agy", "agy.exe"):
+            resolved = find_agy_binary()
+        if not resolved:
+            p = Path(raw_bin)
+            if p.is_file() and (os.access(p, os.X_OK) or (os.name == "nt" and p.suffix.lower() == ".exe")):
+                resolved = str(p)
+        if not resolved:
+            resolved = raw_bin
+        if resolved.lower().endswith((".cmd", ".bat")):
+            raise ValueError("Wywołanie skryptów wsadowych .cmd/.bat jest zablokowane ze względów bezpieczeństwa.")
+        return resolved
+
+    def _build_cli_command(
+        self,
+        prompt_payload: str,
+        session: AntigravitySession,
+        is_extraction: bool = False,
+    ) -> List[str]:
+        """Buduje zwalidowaną listę argumentów CLI dla podprocesu agy (shell=False)."""
+        safe_bin = self._resolve_safe_binary()
+        clean_prompt = (prompt_payload or "").replace("\x00", "")
+        if clean_prompt.startswith("-"):
+            clean_prompt = f" {clean_prompt}"
+
+        cmd: List[str] = [
+            safe_bin,
+            "-p",
+            clean_prompt,
+            "--output-format",
+            "text",
+            "--dangerously-skip-permissions",
+        ]
+
+        if self._model and self._model not in ("antigravity-cli", "gemini-3.8-flash"):
+            safe_model = sanitize_model_name(self._model)
+            if safe_model:
+                cmd.extend(["--model", safe_model])
+
+        if session.turn_count > 0 and not is_extraction:
+            if session.conversation_id:
+                safe_conv = sanitize_conversation_id(session.conversation_id)
+                if safe_conv:
+                    cmd.extend(["--conversation", safe_conv])
+            else:
+                cmd.append("--continue")
+
+        return cmd
 
     def _prepare_env(self) -> Dict[str, str]:
         """Przygotowuje zmienne środowiskowe dla procesu 'agy' w sposób bezpieczny dla Windows i Unix."""
@@ -342,6 +426,7 @@ class AntigravityProvider(BaseLLMProvider):
         def worker() -> Tuple[int, bytes, bytes]:
             proc = subprocess.Popen(
                 cmd,
+                shell=False,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -381,6 +466,7 @@ class AntigravityProvider(BaseLLMProvider):
 
         proc = subprocess.Popen(
             cmd,
+            shell=False,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -489,23 +575,11 @@ class AntigravityProvider(BaseLLMProvider):
                 history=history_str,
             )
 
-            cmd = [
-                self._binary_path,
-                "-p",
-                prompt_payload,
-                "--output-format",
-                "text",
-                "--dangerously-skip-permissions",
-            ]
-            if self._model and self._model not in ("antigravity-cli", "gemini-3.8-flash"):
-                cmd.extend(["--model", self._model])
-
-            # Jeśli sesja miała już wcześniejsze tury z przypisanym conversation_id, wskaż id konwersacji, w p.p. --continue
-            if session.turn_count > 0 and not session.session_id.startswith("extraction_"):
-                if session.conversation_id:
-                    cmd.extend(["--conversation", session.conversation_id])
-                else:
-                    cmd.append("--continue")
+            cmd = self._build_cli_command(
+                prompt_payload=prompt_payload,
+                session=session,
+                is_extraction=session.session_id.startswith("extraction_"),
+            )
 
             if session.session_id.startswith("extraction_"):
                 logger.info(
@@ -634,22 +708,11 @@ class AntigravityProvider(BaseLLMProvider):
                 history=history_str,
             )
 
-            cmd = [
-                self._binary_path,
-                "-p",
-                prompt_payload,
-                "--output-format",
-                "text",
-                "--dangerously-skip-permissions",
-            ]
-            if self._model and self._model != "antigravity-cli":
-                cmd.extend(["--model", self._model])
-
-            if session.turn_count > 0:
-                if session.conversation_id:
-                    cmd.extend(["--conversation", session.conversation_id])
-                else:
-                    cmd.append("--continue")
+            cmd = self._build_cli_command(
+                prompt_payload=prompt_payload,
+                session=session,
+                is_extraction=False,
+            )
 
             logger.info(
                 "Uruchamianie streamingu agy w katalogu %s (turn=%d, bez limitu timeout)", self._cwd, session.turn_count

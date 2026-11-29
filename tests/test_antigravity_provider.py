@@ -10,6 +10,8 @@ from src.web.services.llm.antigravity_provider import (
     AntigravityProvider,
     AntigravitySession,
     AntigravitySessionManager,
+    sanitize_conversation_id,
+    sanitize_model_name,
 )
 from src.web.services.llm.base import ChatMessage
 
@@ -216,6 +218,44 @@ class TestAntigravityProvider(unittest.IsolatedAsyncioTestCase):
             async for chunk in provider.stream_chat([ChatMessage(role="user", content="Test")]):
                 chunks.append(chunk)
             self.assertEqual(chunks, ["Chunk 1\n", "Chunk 2\n"])
+
+    def test_sanitize_model_name_rejects_injection_and_accepts_valid(self):
+        """Weryfikuje białą listę nazw modeli oraz blokadę wstrzykiwania flag/powłoki (Alert #7)."""
+        self.assertEqual(sanitize_model_name("gemini-1.5-flash"), "gemini-1.5-flash")
+        self.assertEqual(sanitize_model_name("models/gemini-3.8-flash"), "models/gemini-3.8-flash")
+        self.assertIsNone(sanitize_model_name("   "))
+
+        for bad in ("--settings=/tmp/evil.json", "-p", "gemini & calc", "model;rm -rf", "bad\nline"):
+            with self.assertRaises(ValueError):
+                sanitize_model_name(bad)
+
+    def test_sanitize_conversation_id_rejects_invalid(self):
+        """Weryfikuje walidację identyfikatora sesji konwersacji."""
+        self.assertEqual(sanitize_conversation_id("conv_123-abc"), "conv_123-abc")
+        for bad in ("--evil", "id with space", "id&whoami"):
+            with self.assertRaises(ValueError):
+                sanitize_conversation_id(bad)
+
+    @patch("shutil.which")
+    def test_resolve_safe_binary_rejects_cmd_bat_wrappers(self, mock_which):
+        """Weryfikuje blokadę uruchamiania skryptów .cmd/.bat (ochrona przed cmd.exe Command Injection)."""
+        mock_which.return_value = "C:\\Tools\\agy.cmd"
+        provider = AntigravityProvider(binary_path="agy")
+        self.assertFalse(provider.is_configured())
+        with self.assertRaises(ValueError):
+            provider._resolve_safe_binary()
+
+    @patch("shutil.which")
+    def test_build_cli_command_neutralizes_leading_dash_and_null_bytes(self, mock_which):
+        """Weryfikuje, że prompt z wiodącym '-' lub bajtem NUL nie jest przekazywany jako flaga CLI."""
+        mock_which.return_value = "/usr/local/bin/agy"
+        provider = AntigravityProvider(session_id="cli_guard", model="gemini-1.5-flash")
+        session = AntigravitySession(session_id="cli_guard")
+        cmd = provider._build_cli_command("--help\x00test", session)
+        idx = cmd.index("-p")
+        self.assertEqual(cmd[idx + 1], " --helptest")
+        self.assertIn("--model", cmd)
+        self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-1.5-flash")
 
 
 if __name__ == "__main__":

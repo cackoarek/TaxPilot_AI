@@ -4,7 +4,9 @@ Kontroler Magazynu Dokumentów: przeglądanie faktur KSeF/Non-KSeF, upload Drag&
 auto-routing oraz wywołanie synchronizacji z KSeF 2.0.
 """
 
+import html
 import json
+import os
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -90,8 +92,9 @@ def validate_file_content(content: bytes, ext: str) -> Tuple[bool, str]:
             if not isinstance(parsed, (dict, list)):
                 return False, "JSON musi zawierać obiekt lub listę"
             return True, ""
-        except Exception as e:
-            return False, f"Niepoprawny format JSON: {e}"
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+            logger.debug("Niepoprawny plik JSON podczas uploadu: %s", e)
+            return False, "Niepoprawny format pliku JSON"
 
     if ext_clean in (".txt", ".md"):
         if b"\x00" in content:
@@ -312,25 +315,28 @@ async def upload_invoice_file(
         clean_filename = sanitize_filename(raw_name)
 
         # Bezpieczny odczyt strumieniowy z twardym limitem pamięciowym
-        try:
-            chunks: List[bytes] = []
-            file_size = 0
-            while True:
-                chunk = await f.read(CHUNK_SIZE)
-                if not chunk:
-                    break
-                file_size += len(chunk)
-                if file_size > MAX_SINGLE_FILE_SIZE:
-                    raise ValueError("Plik przekracza dopuszczalny limit 15 MB")
-                if total_upload_size + file_size > MAX_TOTAL_UPLOAD_SIZE:
-                    raise ValueError("Łączny rozmiar paczki plików przekracza dopuszczalny limit 50 MB")
-                chunks.append(chunk)
+        chunks: List[bytes] = []
+        file_size = 0
+        size_err_msg: Optional[str] = None
+        while True:
+            chunk = await f.read(CHUNK_SIZE)
+            if not chunk:
+                break
+            file_size += len(chunk)
+            if file_size > MAX_SINGLE_FILE_SIZE:
+                size_err_msg = "Plik przekracza dopuszczalny limit 15 MB"
+                break
+            if total_upload_size + file_size > MAX_TOTAL_UPLOAD_SIZE:
+                size_err_msg = "Łączny rozmiar paczki plików przekracza dopuszczalny limit 50 MB"
+                break
+            chunks.append(chunk)
 
-            content_bytes = b"".join(chunks)
-            total_upload_size += file_size
-        except ValueError as ve:
-            size_exceeded_files.append((raw_name, str(ve)))
+        if size_err_msg:
+            size_exceeded_files.append((raw_name, size_err_msg))
             continue
+
+        content_bytes = b"".join(chunks)
+        total_upload_size += file_size
 
         # Weryfikacja Magic Bytes (rzeczywistej zawartości)
         is_valid, error_msg = validate_file_content(content_bytes, ext)
@@ -359,10 +365,11 @@ async def upload_invoice_file(
     if saved_files:
         count = len(saved_files)
         msg_title = f"Przetworzono dokument pomyślnie (wgrano {count} {'plik' if count == 1 else 'pliki' if count < 5 else 'plików'})"
-        files_html = ", ".join([f"<strong>{fn}</strong>" for fn in saved_files])
+        files_html = ", ".join([f"<strong>{html.escape(fn, quote=True)}</strong>" for fn in saved_files])
         reloc_msg = ""
         if relocated_files:
-            reloc_msg = f"<div class='mt-1 text-blue-800'>📁 <strong>Auto-Routing:</strong> Zrelokowano do właściwej kategorii: {', '.join(relocated_files)}.</div>"
+            reloc_safe = ", ".join(html.escape(fn, quote=True) for fn in relocated_files)
+            reloc_msg = f"<div class='mt-1 text-blue-800'>📁 <strong>Auto-Routing:</strong> Zrelokowano do właściwej kategorii: {reloc_safe}.</div>"
 
         alert_parts.append(f"""
         <div class="p-4 bg-emerald-50 text-emerald-900 border border-emerald-300 rounded-xl text-xs space-y-1 shadow-xs fade-in mb-4">
@@ -376,7 +383,9 @@ async def upload_invoice_file(
         """)
 
     if size_exceeded_files:
-        size_html = ", ".join([f"<strong>{fn}</strong> ({err})" for fn, err in size_exceeded_files])
+        size_html = ", ".join(
+            [f"<strong>{html.escape(fn, quote=True)}</strong> ({html.escape(err, quote=True)})" for fn, err in size_exceeded_files]
+        )
         alert_parts.append(f"""
         <div class="p-4 bg-red-50 text-red-900 border border-red-300 rounded-xl text-xs space-y-1 shadow-xs fade-in mb-4">
             <div class="flex items-center space-x-2 font-bold">
@@ -388,7 +397,9 @@ async def upload_invoice_file(
         """)
 
     if rejected_files:
-        rej_html = ", ".join([f"<strong>{fn}</strong> ({reason})" for fn, reason in rejected_files])
+        rej_html = ", ".join(
+            [f"<strong>{html.escape(fn, quote=True)}</strong> ({html.escape(reason, quote=True)})" for fn, reason in rejected_files]
+        )
         alert_parts.append(f"""
         <div class="p-4 bg-amber-50 text-amber-900 border border-amber-300 rounded-xl text-xs space-y-1 shadow-xs fade-in mb-4">
             <div class="flex items-center space-x-2 font-bold">
@@ -401,7 +412,9 @@ async def upload_invoice_file(
 
     # Jeśli wystąpiło przekroczenie limitu rozmiaru i nie zapisano żadnego pliku -> HTTP 413
     if not saved_files and size_exceeded_files:
-        size_err = ", ".join([f"<code>{fn}</code> ({err})" for fn, err in size_exceeded_files])
+        size_err = ", ".join(
+            [f"<code>{html.escape(fn, quote=True)}</code> ({html.escape(err, quote=True)})" for fn, err in size_exceeded_files]
+        )
         return HTMLResponse(
             content=f"""
             <div class="p-3 bg-red-50 text-red-800 text-xs font-semibold rounded-lg border border-red-200 flex items-center space-x-2">
@@ -414,7 +427,9 @@ async def upload_invoice_file(
 
     # Jeśli nie zapisano żadnego pliku z powodu niedozwolonych rozszerzeń lub błędnych sygnatur -> HTTP 400
     if not saved_files and rejected_files:
-        rej_details = ", ".join([f"<code>{fn}</code> ({reason})" for fn, reason in rejected_files])
+        rej_details = ", ".join(
+            [f"<code>{html.escape(fn, quote=True)}</code> ({html.escape(reason, quote=True)})" for fn, reason in rejected_files]
+        )
         return HTMLResponse(
             content=f"""
             <div class="p-3 bg-red-50 text-red-800 text-xs font-semibold rounded-lg border border-red-200 flex items-center space-x-2">
@@ -497,6 +512,7 @@ async def sync_ksef_invoices(request: Request):
         </div>
         """
     except Exception as e:
+        logger.error("Błąd synchronizacji KSeF dla %s (%s-%s): %s", profile.nip, rok, miesiac, e)
         KSeFClient.record_sync_attempt(
             profile=profile,
             rok=rok,
@@ -505,14 +521,14 @@ async def sync_ksef_invoices(request: Request):
             srodowisko=profile.ksef.srodowisko,
             komunikat=str(e),
         )
+        safe_env = html.escape(str(profile.ksef.srodowisko), quote=True)
         alert_html = f"""
         <div class="p-4 bg-rose-50 text-rose-900 border border-rose-300 rounded-xl text-xs space-y-1 shadow-xs fade-in mb-4">
             <div class="flex items-center space-x-2 font-bold">
                 <span>❌</span>
                 <span>Błąd połączenia z Krajowym Systemem e-Faktur</span>
             </div>
-            <p class="font-mono text-[11px]">{str(e)}</p>
-            <p class="text-[11px] text-rose-700">Upewnij się, że masz połączenie z Internetem i token środowiska KSeF ({profile.ksef.srodowisko}) jest ważny.</p>
+            <p class="text-[11px] text-rose-700">Upewnij się, że masz połączenie z Internetem i token środowiska KSeF ({safe_env}) jest ważny (szczegóły zapisano w logach serwera).</p>
         </div>
         """
 
@@ -550,23 +566,29 @@ async def download_invoice_file(
     if not profile:
         raise HTTPException(status_code=400, detail="Brak profilu firmy")
 
-    # Bezpieczne rozwiązanie ścieżki
-    target_path = Path(sciezka).resolve()
-    company_root = profile.katalog_firmy.resolve()
+    if not sciezka or "\x00" in sciezka:
+        raise HTTPException(status_code=400, detail="Nieprawidłowa ścieżka pliku.")
 
-    # Walidacja: ścieżka MUSI znajdować się wewnątrz katalogu aktywnej firmy
+    # Bezpieczne rozwiązanie ścieżki z jawną walidacją commonpath (ochrona Path Traversal / CodeQL)
+    company_root = os.path.realpath(str(profile.katalog_firmy))
+    target_real = os.path.realpath(sciezka)
+
     try:
-        target_path.relative_to(company_root)
+        is_inside = os.path.commonpath([company_root, target_real]) == company_root
     except ValueError:
+        is_inside = False
+
+    if not is_inside or target_real == company_root:
         raise HTTPException(
             status_code=403, detail="Dostęp zabroniony: Próba nieautoryzowanego odczytu spoza katalogu firmy."
         )
 
+    target_path = Path(target_real)
     if not target_path.exists() or not target_path.is_file():
         raise HTTPException(status_code=404, detail="Plik faktury nie został odnaleziony na dysku.")
 
     return FileResponse(
-        path=str(target_path),
+        path=target_real,
         filename=target_path.name,
         media_type="application/octet-stream",
     )

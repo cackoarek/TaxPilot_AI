@@ -325,7 +325,9 @@ async def new_copilot_session(request: Request):
     profile = ctx.get("profile")
     rok = ctx.get("rok", "2026")
     miesiac = ctx.get("miesiac", "01")
-    nazwa_firmy = profile.nazwa if profile else "TaxPilot"
+    nazwa_firmy_safe = html.escape(str(profile.nazwa if profile else "TaxPilot"), quote=True)
+    rok_safe = html.escape(str(rok), quote=True)
+    miesiac_safe = html.escape(str(miesiac), quote=True)
 
     session = ChatSessionManager.create_new_session(profile, rok=rok, miesiac=miesiac, title="Nowa rozmowa")
     nip = profile.nip if profile else "default"
@@ -341,7 +343,7 @@ async def new_copilot_session(request: Request):
       </div>
       <div class="bg-white p-3 rounded-2xl rounded-tl-none border border-slate-200 shadow-sm text-xs text-slate-700 space-y-1.5 max-w-[85%]">
         <p class="font-semibold text-slate-900">Nowy wątek rozmowy</p>
-        <p>Rozpoczęto nową sesję dla firmy <strong class="text-blue-700">{nazwa_firmy}</strong> na okres <strong>{rok}-{miesiac}</strong>.</p>
+        <p>Rozpoczęto nową sesję dla firmy <strong class="text-blue-700">{nazwa_firmy_safe}</strong> na okres <strong>{rok_safe}-{miesiac_safe}</strong>.</p>
         <p class="text-slate-500 text-[11px]">Zadaj pytanie asystentowi w polu poniżej. Rozmowa zostanie automatycznie zarchiwizowana w historii.</p>
       </div>
     </div>
@@ -528,6 +530,9 @@ async def copilot_reset(request: Request):
 
     AntigravitySessionManager.reset_session(session_id)
     nazwa_firmy = profile.nazwa if profile else "TaxPilot"
+    nazwa_firmy_safe = html.escape(str(nazwa_firmy), quote=True)
+    rok_safe = html.escape(str(rok), quote=True)
+    miesiac_safe = html.escape(str(miesiac), quote=True)
     logger.info("Zresetowano sesję AI Copilot dla firmy: %s (session_id=%s)", nazwa_firmy, session_id)
 
     title_oob = render_session_title_bar(new_session, oob=True)
@@ -543,7 +548,7 @@ async def copilot_reset(request: Request):
         <p class="font-semibold text-emerald-800 flex items-center gap-1">
           <span>🔄</span> Sesja AI została pomyślnie zresetowana!
         </p>
-        <p class="text-slate-600">Rozpoczęto nową, czystą sesję dla firmy <strong>{nazwa_firmy}</strong> na okres <strong>{rok}-{miesiac}</strong>.</p>
+        <p class="text-slate-600">Rozpoczęto nową, czystą sesję dla firmy <strong>{nazwa_firmy_safe}</strong> na okres <strong>{rok_safe}-{miesiac_safe}</strong>.</p>
         <p class="text-slate-500 text-[11px]">Wszelkie wiszące procesy zostały zatrzymane. Możesz zadać nowe pytanie.</p>
       </div>
     </div>
@@ -624,7 +629,11 @@ async def copilot_chat(
                 CopilotSessionHistory.update_message(session_id, record.id, html_resp, status="done")
             except Exception as e:
                 logger.exception("Błąd podczas strumieniowania Copilota: %s", e)
-                err_text = f"\n\n⚠️ **Błąd komunikacji z modelem AI:**\n> {str(e)}\n\n*Wskazówka:* Sprawdź klucz API oraz nazwę modelu w zakładce **Ustawienia**."
+                err_text = (
+                    "\n\n⚠️ **Błąd komunikacji z modelem AI.**\n\n"
+                    "*Wskazówka:* Sprawdź klucz API oraz nazwę modelu w zakładce **Ustawienia** "
+                    "(szczegóły błędu zapisano w logach serwera)."
+                )
                 yield f"data: {json.dumps({'delta': err_text})}\n\n"
                 log_ai_interaction(
                     user_msg_clean, f"BŁĄD: {e}", nip=profile.nip if profile else None, okres=f"{rok}-{miesiac}"
@@ -643,9 +652,9 @@ async def copilot_chat(
         except Exception as e:
             logger.exception("Błąd zapytania Copilota do silnika AI: %s", e)
             raw_response = (
-                f"⚠️ **Błąd komunikacji z modelem AI:**\n\n"
-                f"> {str(e)}\n\n"
-                f"*Wskazówka:* Upewnij się, że w zakładce **Ustawienia** podano poprawny klucz API oraz prawidłową nazwę modelu."
+                "⚠️ **Błąd komunikacji z modelem AI.**\n\n"
+                "*Wskazówka:* Upewnij się, że w zakładce **Ustawienia** podano poprawny klucz API "
+                "oraz prawidłową nazwę modelu (szczegóły zapisano w logach serwera)."
             )
         log_ai_interaction(user_msg_clean, raw_response, nip=profile.nip if profile else None, okres=f"{rok}-{miesiac}")
         html_resp = markdown_to_html(raw_response)
