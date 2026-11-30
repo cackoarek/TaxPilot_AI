@@ -40,7 +40,7 @@ async def switch_company(
     clean_nip = re.sub(r"[^0-9]", "", nip or "")
     if not re.fullmatch(r"\d{10}", clean_nip):
         raise HTTPException(status_code=400, detail="Nieprawidłowy format NIP (wymagane 10 cyfr).")
-    safe_nip = "".join(ch for ch in clean_nip if ch.isdigit())
+    safe_nip = f"{int(clean_nip):010d}"
 
     target_url = redirect_url if is_safe_redirect_url(redirect_url) else "/"
     resp = RedirectResponse(url=target_url, status_code=303)

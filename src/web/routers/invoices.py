@@ -568,16 +568,11 @@ async def download_invoice_file(
     if not sciezka or "\x00" in sciezka:
         raise HTTPException(status_code=400, detail="Nieprawidłowa ścieżka pliku.")
 
-    # Bezpieczne rozwiązanie ścieżki z jawną walidacją commonpath (ochrona Path Traversal / CodeQL)
+    # Bezpieczne rozwiązanie ścieżki z jawną walidacją prefiksu katalogu (ochrona Path Traversal / CodeQL)
     company_root = os.path.realpath(str(profile.katalog_firmy))
     target_real = os.path.realpath(sciezka)
 
-    try:
-        is_inside = os.path.commonpath([company_root, target_real]) == company_root
-    except ValueError:
-        is_inside = False
-
-    if not is_inside or target_real == company_root:
+    if not target_real.startswith(company_root + os.sep):
         raise HTTPException(
             status_code=403, detail="Dostęp zabroniony: Próba nieautoryzowanego odczytu spoza katalogu firmy."
         )
