@@ -38,6 +38,13 @@ MAX_TOTAL_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
 CHUNK_SIZE = 64 * 1024  # 64 KB bufor odczytu strumieniowego
 
 
+def _format_file_errors(tag: str, items: List[Tuple[str, str]]) -> str:
+    """Formatuje listę błędnych plików w HTML z bezpiecznym escapowaniem."""
+    return ", ".join(
+        f"<{tag}>{html.escape(fn, quote=True)}</{tag}> ({html.escape(msg, quote=True)})" for fn, msg in items
+    )
+
+
 def sanitize_filename(raw_filename: str) -> str:
     """
     Sanityzuje nazwę pliku, usuwając sekwencje path traversal oraz niebezpieczne znaki.
@@ -383,9 +390,7 @@ async def upload_invoice_file(
         """)
 
     if size_exceeded_files:
-        size_html = ", ".join(
-            [f"<strong>{html.escape(fn, quote=True)}</strong> ({html.escape(err, quote=True)})" for fn, err in size_exceeded_files]
-        )
+        size_html = _format_file_errors("strong", size_exceeded_files)
         alert_parts.append(f"""
         <div class="p-4 bg-red-50 text-red-900 border border-red-300 rounded-xl text-xs space-y-1 shadow-xs fade-in mb-4">
             <div class="flex items-center space-x-2 font-bold">
@@ -397,9 +402,7 @@ async def upload_invoice_file(
         """)
 
     if rejected_files:
-        rej_html = ", ".join(
-            [f"<strong>{html.escape(fn, quote=True)}</strong> ({html.escape(reason, quote=True)})" for fn, reason in rejected_files]
-        )
+        rej_html = _format_file_errors("strong", rejected_files)
         alert_parts.append(f"""
         <div class="p-4 bg-amber-50 text-amber-900 border border-amber-300 rounded-xl text-xs space-y-1 shadow-xs fade-in mb-4">
             <div class="flex items-center space-x-2 font-bold">
@@ -412,9 +415,7 @@ async def upload_invoice_file(
 
     # Jeśli wystąpiło przekroczenie limitu rozmiaru i nie zapisano żadnego pliku -> HTTP 413
     if not saved_files and size_exceeded_files:
-        size_err = ", ".join(
-            [f"<code>{html.escape(fn, quote=True)}</code> ({html.escape(err, quote=True)})" for fn, err in size_exceeded_files]
-        )
+        size_err = _format_file_errors("code", size_exceeded_files)
         return HTMLResponse(
             content=f"""
             <div class="p-3 bg-red-50 text-red-800 text-xs font-semibold rounded-lg border border-red-200 flex items-center space-x-2">
@@ -427,9 +428,7 @@ async def upload_invoice_file(
 
     # Jeśli nie zapisano żadnego pliku z powodu niedozwolonych rozszerzeń lub błędnych sygnatur -> HTTP 400
     if not saved_files and rejected_files:
-        rej_details = ", ".join(
-            [f"<code>{html.escape(fn, quote=True)}</code> ({html.escape(reason, quote=True)})" for fn, reason in rejected_files]
-        )
+        rej_details = _format_file_errors("code", rejected_files)
         return HTMLResponse(
             content=f"""
             <div class="p-3 bg-red-50 text-red-800 text-xs font-semibold rounded-lg border border-red-200 flex items-center space-x-2">

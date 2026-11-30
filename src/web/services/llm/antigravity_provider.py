@@ -46,6 +46,7 @@ def sanitize_conversation_id(conv_id: Optional[str]) -> Optional[str]:
         raise ValueError(f"Nieprawidłowy identyfikator sesji konwersacji: {cleaned!r}")
     return cleaned
 
+
 SYSTEM_AGENTS_INSTRUCTION = (
     "Pracujesz jako asystent podatkowo-księgowy TaxPilot AI w katalogu projektu. "
     "Koniecznie zaznajom się z plikiem AGENTS.md w bieżącym katalogu i bezwzględnie przestrzegaj "

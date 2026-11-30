@@ -376,7 +376,11 @@ async def approve_single_item(
         target_item = review.koszty[0]
 
     if not target_item:
-        return _fallback_cost_html(f"expense-block-{lp}", "expense-block", f"Zatwierdzono pozycję faktury {cleaned_numer}")
+        return _fallback_cost_html(
+            f"expense-block-{lp}",
+            "expense-block",
+            f"Zatwierdzono pozycję faktury {cleaned_numer}",
+        )
 
     row_ctx = {
         "request": request,
@@ -656,7 +660,11 @@ async def qualify_all_positions_bulk(
         target_item = review.koszty[0]
 
     if not target_item:
-        return _fallback_cost_html(f"expense-block-{lp}", "expense-block", f"Zatwierdzono pozycję faktury {cleaned_numer}")
+        return _fallback_cost_html(
+            f"expense-block-{lp}",
+            "expense-block",
+            f"Zatwierdzono pozycję faktury {cleaned_numer}",
+        )
 
     row_ctx = {
         "request": request,
@@ -998,7 +1006,11 @@ async def save_rule_from_item(
         target_item = review.koszty[0]
 
     if not target_item:
-        return _fallback_cost_html(f"expense-block-{lp}", "expense-block", f"Zatwierdzono pozycję faktury {cleaned_numer}")
+        return _fallback_cost_html(
+            f"expense-block-{lp}",
+            "expense-block",
+            f"Zatwierdzono pozycję faktury {cleaned_numer}",
+        )
 
     row_ctx = {
         "request": request,
