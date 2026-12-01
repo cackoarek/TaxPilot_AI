@@ -773,16 +773,12 @@ def main():
     p_backup.set_defaults(func=cmd_backup)
 
     # Polecenie restore (przywracanie danych firmy z kopii zapasowej)
-    p_restore = subparsers.add_parser(
-        "restore", help="Przywróć dane firmy z archiwalnej kopii zapasowej (.tar.gz)"
-    )
+    p_restore = subparsers.add_parser("restore", help="Przywróć dane firmy z archiwalnej kopii zapasowej (.tar.gz)")
     p_restore.add_argument("archive", help="Ścieżka do pliku archiwum .tar.gz")
     p_restore.add_argument(
         "--target-dir", default=None, help="Katalog bazowy dla przywracanej firmy (domyślnie katalog firmy/)"
     )
-    p_restore.add_argument(
-        "--no-verify-sha", action="store_true", help="Pomiń weryfikację sumy kontrolnej SHA-256"
-    )
+    p_restore.add_argument("--no-verify-sha", action="store_true", help="Pomiń weryfikację sumy kontrolnej SHA-256")
     p_restore.set_defaults(func=cmd_restore)
 
     args = parser.parse_args()

@@ -33,11 +33,11 @@ class SecretMaskingFilter(logging.Filter):
         # Bearer tokens w nagłówkach
         (re.compile(r"(Bearer\s+)[A-Za-z0-9_\-\.]{16,}", re.IGNORECASE), r"\1[MASKED_TOKEN]"),
         # Tokeny KSeF w JSON lub XML
-        (re.compile(r'("token"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[MASKED_TOKEN]\2'),
-        (re.compile(r'("SessionToken"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[MASKED_KSEF_TOKEN]\2'),
+        (re.compile(r'("token"\s*:\s*")[^"]+(")', re.IGNORECASE), r"\1[MASKED_TOKEN]\2"),
+        (re.compile(r'("SessionToken"\s*:\s*")[^"]+(")', re.IGNORECASE), r"\1[MASKED_KSEF_TOKEN]\2"),
         (re.compile(r"(<SessionToken>)[^<]+(</SessionToken>)", re.IGNORECASE), r"\1[MASKED_KSEF_TOKEN]\2"),
         # Hasła w JSON
-        (re.compile(r'("password"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[MASKED_PASSWORD]\2'),
+        (re.compile(r'("password"\s*:\s*")[^"]+(")', re.IGNORECASE), r"\1[MASKED_PASSWORD]\2"),
     ]
 
     @classmethod
@@ -53,9 +53,7 @@ class SecretMaskingFilter(logging.Filter):
             if isinstance(record.args, tuple):
                 record.args = tuple(self.mask_text(str(a)) if isinstance(a, str) else a for a in record.args)
             elif isinstance(record.args, dict):
-                record.args = {
-                    k: (self.mask_text(str(v)) if isinstance(v, str) else v) for k, v in record.args.items()
-                }
+                record.args = {k: (self.mask_text(str(v)) if isinstance(v, str) else v) for k, v in record.args.items()}
         return True
 
 

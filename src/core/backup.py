@@ -120,7 +120,10 @@ def verify_backup_integrity(archive_path: Union[str, Path]) -> Tuple[bool, str]:
             expected_digest = content.split()[0].lower()
             actual_digest = calculate_file_sha256(path).lower()
             if not secrets.compare_digest(expected_digest, actual_digest):
-                return False, f"Niezgodność sumy kontrolnej SHA-256 (oczekiwano: {expected_digest}, obliczono: {actual_digest})"
+                return (
+                    False,
+                    f"Niezgodność sumy kontrolnej SHA-256 (oczekiwano: {expected_digest}, obliczono: {actual_digest})",
+                )
         except Exception as exc:
             return False, f"Błąd weryfikacji sumy kontrolnej SHA-256: {exc}"
 
