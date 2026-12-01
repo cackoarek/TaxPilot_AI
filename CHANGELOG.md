@@ -9,6 +9,10 @@ Projekt stosuje [Semantic Versioning](https://semver.org/lang/pl/).
 
 ## [Unreleased]
 
+---
+
+## [0.3.0] – 2026-12-01
+
 ### Dodane
 - **SEC-20**: Twardnienie ochrony CSRF (Double-Submit Cookie) w architekturze Local-First i środowiskach kontenerowych:
   - Generowanie kryptograficznie bezpiecznych tokenów CSRF (`generate_csrf_token`) i weryfikacja `validate_csrf_token` za pomocą `secrets.compare_digest`.
@@ -48,7 +52,6 @@ Projekt stosuje [Semantic Versioning](https://semver.org/lang/pl/).
 - **CI-1**: Poprawa konfiguracji Dependabot (`.github/dependabot.yml`) poprzez określenie prawidłowych ekosystemów pakietów: `pip` (zależności Pythona w `requirements.txt` / `pyproject.toml`), `github-actions` (akcje w `.github/workflows/`) oraz `docker` (obraz w `Dockerfile`).
 
 ---
-
 ## [0.2.0] – 2026-11-22
 
 ### Bezpieczeństwo
@@ -134,6 +137,7 @@ Projekt stosuje [Semantic Versioning](https://semver.org/lang/pl/).
   - Asystent Copilot AI (szuflada boczna) z izolacją kontekstu firmowego i historią konwersacji.
   - Wersjonowanie aplikacji z dynamiczną detekcją tagu git i prezentacją wersji w stopce interfejsu.
 
-[Unreleased]: https://github.com/cackoarek/TaxPilot_AI/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/cackoarek/TaxPilot_AI/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/cackoarek/TaxPilot_AI/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/cackoarek/TaxPilot_AI/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/cackoarek/TaxPilot_AI/releases/tag/v0.1.0
