@@ -27,7 +27,14 @@ Projekt stosuje [Semantic Versioning](https://semver.org/lang/pl/).
   - `restore_company_backup`: bezpieczne odzyskiwanie struktury firmy z blokadą ścieżek uciekających (`..` / bezwzględnych) i automatycznym egzekwowaniem uprawnień `0700`/`0600` (`migrate_data_permissions`).
   - Integracja CLI: dodanie poleceń `python -m src.cli backup --nip {NIP}` oraz `python -m src.cli restore {ARCHIWUM}` w `src/cli.py`.
 - **QA-10**: Rozbudowany zestaw testów jednostkowych i integracyjnych `tests/test_audit04_hardening.py` weryfikujący twardnienia CSRF, maskowanie sekretów, blokady współbieżności, silnik backupu i zabezpieczenie przed TarSlip (255 testów przechodzących ze 100% sukcesem).
-
+- **DOCS-1**: Utworzenie kompleksowej, modułowej dokumentacji technicznej i użytkownika w katalogu `docs/`:
+  - `docs/README.md`: Centralny hub nawigacyjny i mapa bazy wiedzy,
+  - `docs/01_szybki_start.md`: Przewodnik instalacji, konfiguracji środowiska `.env`, uruchamiania (Web UI, CLI, Docker) oraz onboardingu firmy z CEIDG/MF,
+  - `docs/02_architektura_i_agenci.md`: Filozofia *Zero-Hallucination*, struktura wielonajemna (*Multi-Tenant*) oraz diagramy orkiestracji zespołu 5 agentów AI,
+  - `docs/03_ksef_i_kryptografia.md`: Bezpośrednia integracja KSeF 2.0 (TEST/PROD), szyfrowanie sesji RSA-OAEP SHA-256, podpisy cyfrowe XAdES-BES i deduplikacja *KSeF First*,
+  - `docs/04_przewodnik_uzytkownika.md`: Szczegółowy podręcznik modułów Web UI (Pulpit i Paczka Przelewów z kodami QR ZBP/Elixir, Magazyn Faktur, Wstępny Przegląd, Compliance AML, Księgowanie, Doradca),
+  - `docs/05_bezpieczenstwo_i_ops.md`: Matryca twardnień OWASP/SEC, ochrona CSRF Double-Submit, filtr maskowania sekretów w logach oraz silnik Enterprise Backup & Restore (CWE-22 defense),
+  - `docs/06_komendy_cli.md`: Kompletny podręcznik poleceń interfejsu wiersza poleceń CLI z przykładami użycia.
 ### Zmienione
 - **UI-1**: Zmiana nazwy kolumny tabeli dokumentów w widoku „Faktury & KSeF 2.0” z „Plik” na bardziej intuicyjną nazwę „Podgląd” (`src/web/templates/partials/invoices_table.html`).
 
@@ -38,6 +45,7 @@ Projekt stosuje [Semantic Versioning](https://semver.org/lang/pl/).
 - **NRB-4**: Rejestracja filtra Jinja2 `format_nrb` w `src/web/routers/dashboard.py` oraz aktualizacja formatowania w pakietach kodów QR przelewów bankowych ZBP / Elixir (`src/web/services/qr_generator.py`) i promptach Copilota (`src/web/services/copilot_service.py`).
 - **NRB-5**: Aktualizacja przycisków kopiowania do schowka na pulpicie do czystego 26-cyfrowego formatu numerycznego akceptowanego przez systemy bankowości elektronicznej.
 - **NRB-6**: Rozszerzenie testów jednostkowych i integracyjnych o weryfikację formatowania i sum kontrolnych rachunków (`tests/test_validators.py`, `tests/test_web_qr.py`, `tests/test_web_app.py`).
+- **CI-1**: Poprawa konfiguracji Dependabot (`.github/dependabot.yml`) poprzez określenie prawidłowych ekosystemów pakietów: `pip` (zależności Pythona w `requirements.txt` / `pyproject.toml`), `github-actions` (akcje w `.github/workflows/`) oraz `docker` (obraz w `Dockerfile`).
 
 ---
 
