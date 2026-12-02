@@ -361,6 +361,14 @@ Zakres testów obejmuje:
 
 ---
 
+## ☕ Wsparcie projektu
+
+Podoba Ci się to, co robię? Jeśli **TaxPilot_AI** oszczędza Ci czas, możesz postawić mi wirtualną kawę:
+
+[![Postaw mi kawę na Suppi.pl](https://img.shields.io/badge/Suppi.pl-Postaw%20mi%20kaw%C4%99-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://suppi.pl/cackoarek)
+
+---
+
 <p align="center">
   Stworzone z myślą o polskich przedsiębiorcach prowadzących jednoosobową działalność gospodarczą 🇵🇱<br/>
   <b>TaxPilot AI – Twoja księgowość pod pełną, bezpieczną kontrolą.</b>
