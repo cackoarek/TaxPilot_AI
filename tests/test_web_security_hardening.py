@@ -258,6 +258,73 @@ class TestWebSecurityHardening(unittest.TestCase):
         self.assertIn("'unsafe-eval'", resp.headers.get("content-security-policy", ""))
         self.assertIn("https://cdn.tailwindcss.com", resp.headers.get("content-security-policy", ""))
 
+    def test_settings_llm_rejects_invalid_model_name(self):
+        """Weryfikuje odrzucenie próby wstrzyknięcia flag/znaków specjalnych w nazwie modelu LLM (CodeQL #7)."""
+        from src.core.company import CompanyProfile
+        from src.web.config import COOKIE_ACTIVE_NIP
+        from tests.fixtures import setup_test_company
+
+        profile = CompanyProfile.load_by_nip("7770001122") or setup_test_company()
+        self.client.cookies[COOKIE_ACTIVE_NIP] = profile.nip
+        resp = self.client.post(
+            "/ustawienia/llm",
+            data={"provider": "antigravity", "model": "--settings=/tmp/evil.json"},
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("Nieprawidłowa nazwa modelu AI", resp.text)
+
+    def test_settlement_fallback_escapes_xss_in_invoice_number(self):
+        """Weryfikuje escapowanie HTML w odpowiedziach fallbackowych /api/costs/approve (CodeQL #13-#18)."""
+        from src.web.routers.settlement import _fallback_cost_html
+
+        resp = _fallback_cost_html(
+            'expense-row-1"><script>',
+            "expense-row",
+            "Zatwierdzono fakturę <script>alert(1)</script>",
+        )
+        body = resp.body.decode("utf-8")
+        self.assertNotIn("<script>", body)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", body)
+        self.assertIn("&quot;&gt;&lt;script&gt;", body)
+
+    def test_cookie_injection_validation_on_switch_company_and_period(self):
+        """Weryfikuje walidację parametrów przed zapisem do ciasteczek (CodeQL #19-#21)."""
+        resp_nip = self.client.post("/firmy/switch", data={"nip": "7770001122; evil=1"})
+        self.assertEqual(resp_nip.status_code, 400)
+
+        resp_year = self.client.post("/firmy/period", data={"rok": "2026\r\nSet-Cookie: evil=1", "miesiac": "10"})
+        self.assertEqual(resp_year.status_code, 400)
+
+        resp_month = self.client.post("/firmy/period", data={"rok": "2026", "miesiac": "13"})
+        self.assertEqual(resp_month.status_code, 400)
+
+    def test_lookup_nip_does_not_leak_internal_exception_details(self):
+        """Weryfikuje, że endpoint /firmy/lookup-nip nie zwraca surowego str(e) klientowi (CodeQL #26)."""
+        from unittest.mock import patch
+
+        with patch(
+            "src.level_1_ingestion.company_fetcher.CompanyFetcher.fetch_company_info",
+            side_effect=RuntimeError("INTERNAL_SECRET_TRACEBACK_XYZ"),
+        ):
+            resp = self.client.get("/firmy/lookup-nip?nip=7770001122")
+        self.assertEqual(resp.status_code, 500)
+        self.assertNotIn("INTERNAL_SECRET_TRACEBACK_XYZ", resp.text)
+
+    def test_download_invoice_blocks_path_traversal_and_null_byte(self):
+        """Weryfikuje blokadę Path Traversal i bajtów NUL przy pobieraniu faktury (CodeQL #22-#25)."""
+        from src.core.company import CompanyProfile
+        from src.web.config import COOKIE_ACTIVE_NIP
+        from tests.fixtures import setup_test_company
+
+        profile = CompanyProfile.load_by_nip("7770001122") or setup_test_company()
+        self.client.cookies[COOKIE_ACTIVE_NIP] = profile.nip
+
+        resp_trav = self.client.get("/faktury/download", params={"sciezka": "/etc/passwd"})
+        self.assertEqual(resp_trav.status_code, 403)
+
+        resp_null = self.client.get("/faktury/download", params={"sciezka": "plik.pdf\x00.txt"})
+        self.assertEqual(resp_null.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

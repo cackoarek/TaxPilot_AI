@@ -6,17 +6,19 @@ Obsługa przełączania firm, okresów rozliczeniowych oraz dodawania nowej firm
 import re
 from typing import Optional
 
-from fastapi import APIRouter, Form, Request, Response
+from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from src.core.company import initialize_company
 from src.core.validators import validate_nip
 from src.level_1_ingestion.company_fetcher import CompanyFetcher
+from src.logging_config import get_logger
 from src.web.config import COOKIE_ACTIVE_MONTH, COOKIE_ACTIVE_NIP, COOKIE_ACTIVE_YEAR, TEMPLATES_DIR
 from src.web.dependencies import get_global_context
 from src.web.utils.security import is_safe_redirect_url, is_secure_request
 
+logger = get_logger("taxpilot.companies")
 router = APIRouter(prefix="/firmy", tags=["Firmy"])
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
@@ -35,11 +37,16 @@ async def switch_company(
     if nip == "__NEW__":
         return RedirectResponse(url="/firmy/nowa", status_code=303)
 
+    clean_nip = re.sub(r"[^0-9]", "", nip or "")
+    if not re.fullmatch(r"\d{10}", clean_nip):
+        raise HTTPException(status_code=400, detail="Nieprawidłowy format NIP (wymagane 10 cyfr).")
+    safe_nip = f"{int(clean_nip):010d}"
+
     target_url = redirect_url if is_safe_redirect_url(redirect_url) else "/"
     resp = RedirectResponse(url=target_url, status_code=303)
     resp.set_cookie(
         key=COOKIE_ACTIVE_NIP,
-        value=nip,
+        value=safe_nip,
         max_age=30 * 86400,
         httponly=True,
         samesite="lax",
@@ -60,14 +67,24 @@ async def switch_period(
     Zmienia aktywny okres rozliczeniowy (rok i miesiąc) w ciasteczkach.
     Chroni przed atakami Open Redirect (SEC-16) oraz zabezpiecza ciasteczka (SameSite=Lax, Secure).
     """
-    if len(miesiac) == 1:
-        miesiac = f"0{miesiac}"
+    rok_clean = (rok or "").strip()
+    miesiac_clean = (miesiac or "").strip()
+    if not re.fullmatch(r"\d{4}", rok_clean) or not re.fullmatch(r"\d{1,2}", miesiac_clean):
+        raise HTTPException(status_code=400, detail="Nieprawidłowy okres rozliczeniowy.")
+    rok_int = int(rok_clean)
+    miesiac_int = int(miesiac_clean)
+    if not (1990 <= rok_int <= 2100) or not (1 <= miesiac_int <= 12):
+        raise HTTPException(status_code=400, detail="Okres rozliczeniowy poza dopuszczalnym zakresem.")
+
+    safe_rok = f"{rok_int:04d}"
+    safe_miesiac = f"{miesiac_int:02d}"
+
     target_url = redirect_url if is_safe_redirect_url(redirect_url) else "/"
     resp = RedirectResponse(url=target_url, status_code=303)
     is_secure = is_secure_request(request)
     resp.set_cookie(
         key=COOKIE_ACTIVE_YEAR,
-        value=rok,
+        value=safe_rok,
         max_age=30 * 86400,
         httponly=True,
         samesite="lax",
@@ -75,7 +92,7 @@ async def switch_period(
     )
     resp.set_cookie(
         key=COOKIE_ACTIVE_MONTH,
-        value=miesiac,
+        value=safe_miesiac,
         max_age=30 * 86400,
         httponly=True,
         samesite="lax",
@@ -211,7 +228,14 @@ async def create_new_company_handler(
 
     # Sukces – przekierowanie na pulpit z ciasteczkiem nowo dodanej firmy
     resp = RedirectResponse(url="/?nowa_firma=1", status_code=303)
-    resp.set_cookie(key=COOKIE_ACTIVE_NIP, value=profile.nip, max_age=30 * 86400, httponly=True)
+    resp.set_cookie(
+        key=COOKIE_ACTIVE_NIP,
+        value=profile.nip,
+        max_age=30 * 86400,
+        httponly=True,
+        samesite="lax",
+        secure=is_secure_request(request),
+    )
     return resp
 
 
@@ -257,6 +281,12 @@ async def lookup_company_nip_endpoint(request: Request):
             }
         )
     except Exception as e:
+        logger.error("Błąd pobierania danych z rejestru publicznego dla NIP %s: %s", clean_nip, e)
         return JSONResponse(
-            {"success": False, "error": f"Błąd pobierania danych z rejestru: {str(e)}", "data": None}, status_code=500
+            {
+                "success": False,
+                "error": "Nie udało się pobrać danych podmiotu z rejestru publicznego.",
+                "data": None,
+            },
+            status_code=500,
         )

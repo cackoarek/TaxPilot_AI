@@ -4,6 +4,7 @@ Kontroler Ustawień Firmy: konfiguracja profilu podatnika, środowiska i tokenu 
 oraz wyboru silnika AI (Multi-Provider LLM: Gemini, OpenAI, Claude, Zero-LLM).
 """
 
+import html
 import json
 import os
 import re
@@ -21,6 +22,7 @@ from src.level_1_ingestion.xades_signer import parse_certificate_info, validate_
 from src.logging_config import get_logger
 from src.web.config import TEMPLATES_DIR, get_llm_status
 from src.web.dependencies import get_global_context
+from src.web.services.llm.antigravity_provider import sanitize_model_name
 
 logger = get_logger("taxpilot.settings")
 router = APIRouter(prefix="/ustawienia", tags=["Ustawienia Firmy"])
@@ -150,6 +152,8 @@ async def update_ksef_settings(
     mode_label = (
         "Certyfikat KSeF (.crt + .key / XAdES-BES)" if auth_type_clean == "certyfikat" else "Token autoryzacyjny KSeF"
     )
+    safe_mode_label = html.escape(mode_label, quote=True)
+    safe_env = html.escape(env_clean, quote=True)
 
     return HTMLResponse(
         content=f"""
@@ -158,7 +162,7 @@ async def update_ksef_settings(
                 <span>✅</span>
                 <span>Konfiguracja KSeF została pomyślnie zaktualizowana</span>
             </div>
-            <p>Zapisano w <code>profil.json</code>: Aktywna metoda: <strong>{mode_label}</strong> • Środowisko: <strong>{env_clean}</strong>.</p>
+            <p>Zapisano w <code>profil.json</code>: Aktywna metoda: <strong>{safe_mode_label}</strong> • Środowisko: <strong>{safe_env}</strong>.</p>
         </div>
         """
     )
@@ -228,15 +232,15 @@ async def upload_ksef_certificates(
         )
         valid, msg = validate_key_pair(cert_to_check, key_to_check, pwd_bytes)
         if not valid:
+            logger.warning("Nieudana weryfikacja certyfikatu uwierzytelnienia KSeF dla %s: %s", profile.nip, msg)
             return HTMLResponse(
-                content=f"""
+                content="""
                 <div class="p-4 bg-rose-50 text-rose-900 border border-rose-300 rounded-xl text-xs space-y-1 shadow-xs fade-in">
                     <div class="flex items-center space-x-2 font-bold">
                         <span>❌</span>
                         <span>Błąd weryfikacji certyfikatu uwierzytelnienia</span>
                     </div>
-                    <p class="font-mono text-[11px]">{msg}</p>
-                    <p class="text-[11px] text-rose-700">Upewnij się, że plik .key odpowiada certyfikatowi .crt oraz że podano poprawne hasło (jeśli klucz jest chroniony hasłem).</p>
+                    <p class="text-[11px] text-rose-700">Certyfikat .crt nie pasuje do klucza prywatnego .key, pliki są uszkodzone lub podano błędne hasło.</p>
                 </div>
                 """
             )
@@ -258,15 +262,15 @@ async def upload_ksef_certificates(
         )
         valid_off, msg_off = validate_key_pair(off_cert_to_check, off_key_to_check, off_pwd_bytes)
         if not valid_off:
+            logger.warning("Nieudana weryfikacja certyfikatu offline KSeF dla %s: %s", profile.nip, msg_off)
             return HTMLResponse(
-                content=f"""
+                content="""
                 <div class="p-4 bg-rose-50 text-rose-900 border border-rose-300 rounded-xl text-xs space-y-1 shadow-xs fade-in">
                     <div class="flex items-center space-x-2 font-bold">
                         <span>❌</span>
                         <span>Błąd weryfikacji certyfikatu trybu offline</span>
                     </div>
-                    <p class="font-mono text-[11px]">{msg_off}</p>
-                    <p class="text-[11px] text-rose-700">Upewnij się, że plik offline .key odpowiada certyfikatowi offline .crt.</p>
+                    <p class="text-[11px] text-rose-700">Certyfikat offline .crt nie pasuje do klucza .key, pliki są uszkodzone lub podano błędne hasło.</p>
                 </div>
                 """
             )
@@ -295,6 +299,8 @@ async def upload_ksef_certificates(
         uploaded_items.append("Klucz trybu offline (offline.key)")
 
     summary_items = ", ".join(uploaded_items) if uploaded_items else "Zaktualizowano konfigurację haseł"
+    safe_summary_items = html.escape(summary_items, quote=True)
+    safe_katalog = html.escape(str(profile.katalog_nazwa or ""), quote=True)
 
     return HTMLResponse(
         content=f"""
@@ -303,7 +309,7 @@ async def upload_ksef_certificates(
                 <span>✅</span>
                 <span>Certyfikaty KSeF zostały pomyślnie wgrane i zweryfikowane</span>
             </div>
-            <p>Zapisano: <strong>{summary_items}</strong> w <code>firmy/{profile.katalog_nazwa}/certyfikaty/</code> (uprawnienia 0600).</p>
+            <p>Zapisano: <strong>{safe_summary_items}</strong> w <code>firmy/{safe_katalog}/certyfikaty/</code> (uprawnienia 0600).</p>
             <p class="text-[11px] text-emerald-700 font-medium mt-1">Ustawiono metodę autoryzacji na <strong>Certyfikat KSeF (XAdES-BES)</strong>. Odśwież stronę lub przetestuj połączenie przyciskiem poniżej.</p>
         </div>
         """
@@ -357,6 +363,7 @@ async def test_ksef_connection(request: Request):
         )
     except Exception as e:
         logger.error("Błąd testu połączenia z KSeF dla %s: %s", profile.nip, e)
+        safe_env = html.escape(str(profile.ksef.srodowisko), quote=True)
         return HTMLResponse(
             content=f"""
             <div class="p-4 bg-rose-50 text-rose-900 border border-rose-300 rounded-xl text-xs space-y-1 shadow-xs fade-in">
@@ -364,8 +371,7 @@ async def test_ksef_connection(request: Request):
                     <span>❌</span>
                     <span>Błąd testu połączenia z KSeF</span>
                 </div>
-                <p class="font-mono text-[11px]">{str(e)}</p>
-                <p class="text-[11px] text-rose-700">Sprawdź, czy środowisko KSeF ({profile.ksef.srodowisko}) jest dostępne i dane autoryzacyjne są poprawne.</p>
+                <p class="text-[11px] text-rose-700">Sprawdź, czy środowisko KSeF ({safe_env}) jest dostępne i dane autoryzacyjne są poprawne (szczegóły w logach serwera).</p>
             </div>
             """
         )
@@ -422,6 +428,8 @@ async def update_tax_settings(
     stawka_procent = (
         int(stawka_ryczaltu * 100) if (stawka_ryczaltu * 100).is_integer() else f"{stawka_ryczaltu * 100:.1f}"
     )
+    safe_stawka = html.escape(str(stawka_procent), quote=True)
+    safe_zus = html.escape(str(typ_zus_enum.value), quote=True)
 
     return HTMLResponse(
         content=f"""
@@ -430,7 +438,7 @@ async def update_tax_settings(
                 <span>✅</span>
                 <span>Parametry podatkowo-składkowe zostały pomyślnie zaktualizowane</span>
             </div>
-            <p>Zapisano w <code>profil.json</code>: Domyślna stawka ryczałtu: <strong>{stawka_procent}%</strong> • Pakiet ZUS: <strong>{typ_zus_enum.value}</strong> • Dobrowolne chorobowe: <strong>{"TAK" if is_chorobowe else "NIE"}</strong> • Płatnik VAT: <strong>{"TAK (Czynny)" if is_vat else "NIE (Zwolniony)"}</strong>.</p>
+            <p>Zapisano w <code>profil.json</code>: Domyślna stawka ryczałtu: <strong>{safe_stawka}%</strong> • Pakiet ZUS: <strong>{safe_zus}</strong> • Dobrowolne chorobowe: <strong>{"TAK" if is_chorobowe else "NIE"}</strong> • Płatnik VAT: <strong>{"TAK (Czynny)" if is_vat else "NIE (Zwolniony)"}</strong>.</p>
             <p class="text-[11px] text-emerald-700 font-medium mt-1">Zmiany będą automatycznie uwzględniane w kolejnych kalkulacjach księgowych i rozliczeniach ZUS/PIT-28/VAT-7.</p>
         </div>
         """
@@ -488,8 +496,24 @@ async def update_llm_settings(
         raise HTTPException(status_code=400, detail="Brak profilu firmy")
 
     provider_clean = provider.strip().lower()
-    model_clean = (model or "").strip()
+    raw_model = (model or "").strip()
     key_clean = (api_key or "").strip()
+
+    try:
+        model_clean = sanitize_model_name(raw_model) or ""
+    except ValueError:
+        return HTMLResponse(
+            content="""
+            <div class="p-4 bg-rose-50 text-rose-900 border border-rose-300 rounded-xl text-xs space-y-1 shadow-xs fade-in">
+                <div class="flex items-center space-x-2 font-bold">
+                    <span>⛔</span>
+                    <span>Nieprawidłowa nazwa modelu AI</span>
+                </div>
+                <p>Nazwa modelu może zawierać wyłącznie litery, cyfry oraz znaki <code>._:/-</code>.</p>
+            </div>
+            """,
+            status_code=400,
+        )
 
     # Zaktualizuj zmienną środowiskową na czas sesji oraz utrwal w .env
     if provider_clean in ("antigravity", "agy", "local", "cli"):
@@ -546,6 +570,7 @@ async def update_llm_settings(
     )
 
     status = get_llm_status(profile)
+    safe_label = html.escape(str(status["label"]), quote=True)
 
     return HTMLResponse(
         content=f"""
@@ -554,7 +579,7 @@ async def update_llm_settings(
                 <span>🤖</span>
                 <span>Konfiguracja silnika AI została zapisana</span>
             </div>
-            <p>Aktywny silnik: <strong>{status["label"]}</strong>. Zmiana jest widoczna natychmiast w asystencie Copilot.</p>
+            <p>Aktywny silnik: <strong>{safe_label}</strong>. Zmiana jest widoczna natychmiast w asystencie Copilot.</p>
         </div>
         """
     )

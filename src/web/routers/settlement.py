@@ -3,6 +3,7 @@ src/web/routers/settlement.py
 Kontroler Wstępnego Przeglądu Dokumentów (Pre-settlement Review) i zamykania miesiąca.
 """
 
+import html
 import json
 from decimal import Decimal
 from pathlib import Path
@@ -30,6 +31,17 @@ from src.web.dependencies import get_global_context
 logger = get_logger("taxpilot.settlement")
 router = APIRouter(tags=["Rozliczenie & Przegląd"])
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+
+def _fallback_cost_html(element_id: str, css_class: str, message: str) -> HTMLResponse:
+    """Buduje bezpieczną odpowiedź fallbackową HTML z escapowaniem zmiennych użytkownika (ochrona przed XSS)."""
+    safe_id = html.escape(element_id, quote=True)
+    safe_cls = html.escape(css_class, quote=True)
+    safe_msg = html.escape(message, quote=True)
+    return HTMLResponse(
+        content=f'<div id="{safe_id}" class="{safe_cls} text-xs text-slate-500 p-2">{safe_msg}</div>',
+        headers={"HX-Trigger": "update-costs-summary"},
+    )
 
 
 @router.get("/przeglad", response_class=HTMLResponse)
@@ -239,10 +251,7 @@ async def approve_cost_invoice(
         target_item = review.koszty[0]
 
     if not target_item:
-        return HTMLResponse(
-            content=f'<div id="expense-row-{lp}" class="expense-row text-xs text-slate-500 p-2">Zatwierdzono fakturę {cleaned_numer}</div>',
-            headers={"HX-Trigger": "update-costs-summary"},
-        )
+        return _fallback_cost_html(f"expense-row-{lp}", "expense-row", f"Zatwierdzono fakturę {cleaned_numer}")
 
     row_ctx = {
         "request": request,
@@ -367,9 +376,10 @@ async def approve_single_item(
         target_item = review.koszty[0]
 
     if not target_item:
-        return HTMLResponse(
-            content=f'<div id="expense-block-{lp}" class="expense-block text-xs text-slate-500 p-2">Zatwierdzono pozycję faktury {cleaned_numer}</div>',
-            headers={"HX-Trigger": "update-costs-summary"},
+        return _fallback_cost_html(
+            f"expense-block-{lp}",
+            "expense-block",
+            f"Zatwierdzono pozycję faktury {cleaned_numer}",
         )
 
     row_ctx = {
@@ -545,9 +555,8 @@ async def qualify_single_position(
         target_item = review.koszty[0]
 
     if not target_item:
-        return HTMLResponse(
-            content=f'<div id="expense-block-{lp}" class="expense-block text-xs text-slate-500 p-2">Zaktualizowano kwalifikację pozycji faktury {cleaned_numer}</div>',
-            headers={"HX-Trigger": "update-costs-summary"},
+        return _fallback_cost_html(
+            f"expense-block-{lp}", "expense-block", f"Zaktualizowano kwalifikację pozycji faktury {cleaned_numer}"
         )
 
     row_ctx = {
@@ -651,9 +660,10 @@ async def qualify_all_positions_bulk(
         target_item = review.koszty[0]
 
     if not target_item:
-        return HTMLResponse(
-            content=f'<div id="expense-block-{lp}" class="expense-block text-xs text-slate-500 p-2">Zatwierdzono pozycję faktury {cleaned_numer}</div>',
-            headers={"HX-Trigger": "update-costs-summary"},
+        return _fallback_cost_html(
+            f"expense-block-{lp}",
+            "expense-block",
+            f"Zatwierdzono pozycję faktury {cleaned_numer}",
         )
 
     row_ctx = {
@@ -898,9 +908,10 @@ async def qualify_expense_item(
         target_item = review.koszty[0]
 
     if not target_item:
-        return HTMLResponse(
-            content=f'<div id="expense-row-{lp}" class="expense-row text-xs text-slate-500 p-2">Zaktualizowano kwalifikację <span class="font-semibold">{kwalifikacja}</span> dla faktury {cleaned_numer}</div>',
-            headers={"HX-Trigger": "update-costs-summary"},
+        return _fallback_cost_html(
+            f"expense-row-{lp}",
+            "expense-row",
+            f"Zaktualizowano kwalifikację {kwalifikacja} dla faktury {cleaned_numer}",
         )
 
     row_ctx = {
@@ -995,9 +1006,10 @@ async def save_rule_from_item(
         target_item = review.koszty[0]
 
     if not target_item:
-        return HTMLResponse(
-            content=f'<div id="expense-block-{lp}" class="expense-block text-xs text-slate-500 p-2">Zatwierdzono pozycję faktury {cleaned_numer}</div>',
-            headers={"HX-Trigger": "update-costs-summary"},
+        return _fallback_cost_html(
+            f"expense-block-{lp}",
+            "expense-block",
+            f"Zatwierdzono pozycję faktury {cleaned_numer}",
         )
 
     row_ctx = {
