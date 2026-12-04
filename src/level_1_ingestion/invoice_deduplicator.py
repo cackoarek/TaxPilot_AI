@@ -202,6 +202,8 @@ class InvoiceDeduplicator:
                             with open(json_file, "r", encoding="utf-8") as f:
                                 data = json.load(f)
                             inv = Invoice.from_dict(data)
+                            if getattr(inv, "stan", "ready") == "draft":
+                                continue
                             inv.typ = current_type
                             if not getattr(inv, "zrodlo", None):
                                 inv.zrodlo = "KSEF"
@@ -243,6 +245,8 @@ class InvoiceDeduplicator:
                             with open(json_file, "r", encoding="utf-8") as f:
                                 data = json.load(f)
                             inv = Invoice.from_dict(data)
+                            if getattr(inv, "stan", "ready") == "draft":
+                                continue
                             inv.typ = current_type
                             inv.zrodlo = "NON_KSEF"
                             if not getattr(inv, "plik_zrodlowy", None):

@@ -277,3 +277,26 @@ W przypadku braku wskazania NIP przez użytkownika, domyślnym podmiotem roboczy
 * **Nazwa:** `CloudTech Solutions Jan Kowalski`
 * **Profil:** `firmy/7770001122-CloudTech_Solutions_Jan_Kowalski/profil.json`
 * **Forma:** Ryczałt 12% (IT / Software Development), Płatnik VAT, Pełny ZUS.
+
+---
+
+## 8. Wymagane Testy i Bramki Jakościowe (CI / Pre-Push)
+
+Przed każdym zatwierdzeniem zmian (lub zgłoszeniem gotowości zadania) agent ma obowiązek uruchomić i potwierdzić przejście wszystkich poniższych bramek jakościowych:
+
+1. **Kompilacja składni Pythona:**
+   ```bash
+   .venv/bin/python -m compileall -q src
+   ```
+2. **Testy jednostkowe i integracyjne (`unittest`):**
+   ```bash
+   .venv/bin/python -m unittest discover -s tests -q
+   ```
+3. **Linter (`ruff check`):**
+   ```bash
+   .venv/bin/ruff check .
+   ```
+4. **Formatowanie kodu (`ruff format`):**
+   ```bash
+   .venv/bin/ruff format --check .
+   ```

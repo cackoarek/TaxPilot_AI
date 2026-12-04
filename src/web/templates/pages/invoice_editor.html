@@ -1,0 +1,498 @@
+{% extends "base.html" %}
+
+{% block title %}Edytor Faktury KSeF 2.0 – TaxPilot AI{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-6" x-data="invoiceEditor()">
+
+  <!-- Pasek nawigacji i statusów -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-4">
+    <div>
+      <div class="flex items-center space-x-2">
+        <a href="/faktury" class="text-xs text-slate-500 hover:text-slate-800 font-medium">&larr; Powrót do Magazynu Faktur</a>
+        <span class="text-slate-300">|</span>
+        <span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-xs font-bold rounded">KSeF 2.0 FA(2)/FA(3)</span>
+      </div>
+      <h1 class="text-xl font-bold text-slate-900 mt-1">
+        Edytor Nowej Faktury
+      </h1>
+      <p class="text-xs text-slate-500">
+        Okres: <strong class="text-slate-800">{{ rok }}-{{ miesiac }}</strong> • Firma: <strong class="text-slate-800">{{ profile.nazwa if profile else '' }}</strong>
+      </p>
+    </div>
+
+    <!-- Statusy faktury -->
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="flex items-center space-x-1.5 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
+        <span class="text-[11px] font-semibold text-slate-500 uppercase">Stan:</span>
+        <span x-show="stan === 'draft'" class="px-2 py-0.5 text-xs font-bold rounded bg-amber-100 text-amber-800">Draft (robocza)</span>
+        <span x-show="stan === 'ready'" class="px-2 py-0.5 text-xs font-bold rounded bg-emerald-100 text-emerald-800">Ready (gotowa)</span>
+      </div>
+      <div class="flex items-center space-x-1.5 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
+        <span class="text-[11px] font-semibold text-slate-500 uppercase">KSeF:</span>
+        <span x-show="ksef_status === 'not-send'" class="px-2 py-0.5 text-xs font-bold rounded bg-slate-200 text-slate-700">not-send</span>
+        <span x-show="ksef_status === 'send'" class="px-2 py-0.5 text-xs font-bold rounded bg-blue-100 text-blue-800">send</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Komunikat błędu / sukcesu -->
+  <div x-show="errorMessage" x-cloak class="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-lg text-xs font-medium" x-text="errorMessage"></div>
+  <div x-show="successMessage" x-cloak class="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-lg text-xs font-medium" x-text="successMessage"></div>
+
+  <!-- Arkusz Faktury (Standardowy wygląd dokumentu) -->
+  <form @submit.prevent="submitInvoice('ready')" class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 sm:p-8 space-y-8">
+
+    <!-- Sekcja 1: Dane nagłówkowe faktury -->
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 pb-6 border-b border-slate-200">
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Typ w magazynie</label>
+        <select x-model="typ" @change="onTypChange()" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+          <option value="sprzedaz">Sprzedaż (Przychód)</option>
+          <option value="koszty">Koszt (Zakup)</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Rodzaj faktury (KSeF)</label>
+        <select x-model="rodzaj_faktury" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+          <option value="VAT">VAT (Podstawowa)</option>
+          <option value="KOR">KOR (Korygująca)</option>
+          <option value="ZAL">ZAL (Zaliczkowa)</option>
+          <option value="ROZ">ROZ (Rozliczeniowa)</option>
+          <option value="UPR">UPR (Uproszczona)</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Numer faktury (P_2) *</label>
+        <input type="text" x-model="numer" required placeholder="np. FV/2026/12/001" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Waluta (KodWaluty)</label>
+        <select x-model="waluta" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+          <option value="PLN">PLN</option>
+          <option value="EUR">EUR</option>
+          <option value="USD">USD</option>
+          <option value="GBP">GBP</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Data wystawienia (P_1) *</label>
+        <input type="date" x-model="data_wystawienia" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Data sprzedaży / dostawy (P_6)</label>
+        <input type="date" x-model="data_sprzedazy" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Miejsce wystawienia (P_1M)</label>
+        <input type="text" x-model="miejsce_wystawienia" placeholder="np. Warszawa" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+      </div>
+    </div>
+
+    <!-- Sekcja Korekty (widoczna dla rodzaju KOR) -->
+    <div x-show="rodzaj_faktury === 'KOR'" x-cloak class="bg-amber-50/70 border border-amber-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div>
+        <label class="block text-xs font-bold text-amber-900 mb-1">Nr faktury korygowanej</label>
+        <input type="text" x-model="nr_faktury_korygowanej" placeholder="np. FV/2026/12/001" class="w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-mono">
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-amber-900 mb-1">Data faktury korygowanej</label>
+        <input type="date" x-model="data_faktury_korygowanej" class="w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs">
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-amber-900 mb-1">Przyczyna korekty</label>
+        <input type="text" x-model="przyczyna_korekty" placeholder="np. Błąd rachunkowy / rabat" class="w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs">
+      </div>
+    </div>
+
+    <!-- Sekcja 2: Sprzedawca i Nabywca (Układ standardowy 2-kolumnowy) -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-8 pb-6 border-b border-slate-200">
+      <!-- Sprzedawca (Podmiot1) -->
+      <div class="bg-slate-50/70 rounded-xl p-4 border border-slate-200/80 space-y-3">
+        <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+          <h2 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Sprzedawca</h2>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div class="col-span-2">
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">NIP *</label>
+            <input type="text" x-model="sprzedawca.nip" required placeholder="np. 7770001122" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono bg-white">
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Kraj</label>
+            <input type="text" x-model="sprzedawca.kraj" maxlength="2" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs uppercase bg-white">
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">Nazwa / Imię i nazwisko *</label>
+          <input type="text" x-model="sprzedawca.nazwa" required placeholder="Nazwa firmy" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white">
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">Adres (ulica, kod, miasto)</label>
+          <input type="text" x-model="sprzedawca.adres" placeholder="ul. Przykładowa 1, 00-001 Warszawa" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white">
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">Rachunek bankowy (NRB / IBAN)</label>
+          <input type="text" x-model="rachunek_bankowy" placeholder="PL 00 0000 0000 0000 0000 0000 0000" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono bg-white">
+        </div>
+      </div>
+
+      <!-- Nabywca (Podmiot2) -->
+      <div class="bg-slate-50/70 rounded-xl p-4 border border-slate-200/80 space-y-3">
+        <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+          <h2 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Nabywca</h2>
+          <select x-show="contractors.length > 0" @change="selectContractor($event.target.value); $event.target.value = ''" class="text-[11px] rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 max-w-[180px]">
+            <option value="">-- Wybierz z zapisanych --</option>
+            <template x-for="c in contractors" :key="c.nip">
+              <option :value="c.nip" x-text="c.nazwa + ' (' + c.nip + ')'"></option>
+            </template>
+          </select>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div class="col-span-2">
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">NIP *</label>
+            <div class="flex space-x-1.5">
+              <input type="text" x-model="nabywca.nip" required placeholder="np. 1234567890" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono bg-white">
+              <button type="button" @click="fetchBuyerFromMF()" :disabled="fetchingMF" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded-lg whitespace-nowrap transition-colors disabled:opacity-50" title="Pobierz dane z Białej Listy MF">
+                <span x-text="fetchingMF ? '...' : 'Pobierz z MF'"></span>
+              </button>
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Kraj</label>
+            <input type="text" x-model="nabywca.kraj" maxlength="2" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs uppercase bg-white">
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">Nazwa / Imię i nazwisko *</label>
+          <input type="text" x-model="nabywca.nazwa" required placeholder="Nazwa kontrahenta" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white">
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">Adres (ulica, kod, miasto)</label>
+          <input type="text" x-model="nabywca.adres" placeholder="ul. Kontrahenta 5, 00-002 Kraków" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white">
+        </div>
+      </div>
+    </div>
+
+    <!-- Sekcja 3: Pozycje faktury (FaWiersz) -->
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Pozycje Faktury (FaWiersz)</h2>
+        <button type="button" @click="addItem()" class="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg border border-slate-300 transition-colors">
+          + Dodaj pozycję
+        </button>
+      </div>
+
+      <div class="overflow-x-auto border border-slate-200 rounded-xl">
+        <table class="min-w-full divide-y divide-slate-200 text-xs">
+          <thead class="bg-slate-50 text-slate-600 font-semibold">
+            <tr>
+              <th class="px-3 py-2 text-left w-10">Lp.</th>
+              <th class="px-3 py-2 text-left">Nazwa towaru / usługi (P_7)</th>
+              <th class="px-3 py-2 text-right w-20">Ilość</th>
+              <th class="px-3 py-2 text-left w-20">J.m.</th>
+              <th class="px-3 py-2 text-right w-28">Cena netto</th>
+              <th class="px-3 py-2 text-center w-24">VAT</th>
+              <th class="px-3 py-2 text-right w-28">Wartość netto</th>
+              <th class="px-3 py-2 text-right w-24">Kwota VAT</th>
+              <th class="px-3 py-2 text-right w-28">Brutto</th>
+              <th class="px-2 py-2 w-10"></th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 bg-white">
+            <template x-for="(item, index) in pozycje" :key="index">
+              <tr>
+                <td class="px-3 py-2 text-slate-400 font-mono" x-text="index + 1"></td>
+                <td class="px-3 py-2">
+                  <input type="text" x-model="item.opis" required placeholder="Opis usługi lub towaru" class="w-full rounded border border-slate-300 px-2 py-1 text-xs">
+                </td>
+                <td class="px-3 py-2">
+                  <input type="number" step="0.01" min="0" x-model.number="item.ilosc" @input="recalcItem(item)" class="w-full rounded border border-slate-300 px-2 py-1 text-xs text-right font-mono">
+                </td>
+                <td class="px-3 py-2">
+                  <input type="text" x-model="item.jednostka" class="w-full rounded border border-slate-300 px-2 py-1 text-xs">
+                </td>
+                <td class="px-3 py-2">
+                  <input type="number" step="0.01" min="0" x-model.number="item.cena_jednostkowa_netto" @input="recalcItem(item)" class="w-full rounded border border-slate-300 px-2 py-1 text-xs text-right font-mono">
+                </td>
+                <td class="px-3 py-2">
+                  <select x-model="item.stawka_vat" @change="recalcItem(item)" class="w-full rounded border border-slate-300 px-1.5 py-1 text-xs">
+                    <option value="23">23%</option>
+                    <option value="8">8%</option>
+                    <option value="5">5%</option>
+                    <option value="0">0%</option>
+                    <option value="zw">zw</option>
+                    <option value="oo">oo</option>
+                    <option value="np">np</option>
+                  </select>
+                </td>
+                <td class="px-3 py-2 text-right font-mono text-slate-700" x-text="formatMoney(item.wartosc_netto)"></td>
+                <td class="px-3 py-2 text-right font-mono text-slate-700" x-text="formatMoney(item.kwota_vat)"></td>
+                <td class="px-3 py-2 text-right font-mono font-bold text-slate-900" x-text="formatMoney(item.wartosc_brutto)"></td>
+                <td class="px-2 py-2 text-center">
+                  <button type="button" @click="removeItem(index)" x-show="pozycje.length > 1" class="text-red-500 hover:text-red-700 font-bold" title="Usuń pozycję">&times;</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Sekcja 4: Płatność i Podsumowanie -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-8 pt-4 border-t border-slate-200">
+      <div class="space-y-3">
+        <h2 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Płatność (Platnosc)</h2>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Forma płatności</label>
+            <select x-model="forma_platnosci" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs">
+              <option value="przelew">Przelew</option>
+              <option value="gotowka">Gotówka</option>
+              <option value="karta">Karta</option>
+              <option value="kompensata">Kompensata</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Termin płatności</label>
+            <input type="date" x-model="termin_platnosci" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs">
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">Uwagi / Adnotacje</label>
+          <textarea x-model="uwagi" rows="2" placeholder="Dodatkowe informacje na fakturze..." class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"></textarea>
+        </div>
+      </div>
+
+      <div class="bg-slate-50 rounded-xl p-5 border border-slate-200 space-y-2">
+        <h2 class="text-xs font-bold text-slate-800 uppercase tracking-wider border-b border-slate-200 pb-2">Podsumowanie</h2>
+        <div class="flex justify-between text-xs text-slate-600">
+          <span>Razem netto:</span>
+          <span class="font-mono font-semibold text-slate-900" x-text="formatMoney(totals().netto) + ' ' + waluta"></span>
+        </div>
+        <div class="flex justify-between text-xs text-slate-600">
+          <span>Razem VAT:</span>
+          <span class="font-mono font-semibold text-slate-900" x-text="formatMoney(totals().vat) + ' ' + waluta"></span>
+        </div>
+        <div class="flex justify-between text-sm font-bold text-slate-900 pt-2 border-t border-slate-200">
+          <span>Razem do zapłaty (brutto):</span>
+          <span class="font-mono text-emerald-700" x-text="formatMoney(totals().brutto) + ' ' + waluta"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Przyciski zapisu -->
+    <div class="flex flex-col sm:flex-row items-center justify-end gap-3 pt-4 border-t border-slate-200">
+      <a href="/faktury" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors">
+        Anuluj
+      </a>
+      <button type="button" @click="submitInvoice('draft')" :disabled="saving" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-lg shadow-xs transition-colors disabled:opacity-50">
+        Zapisz jako roboczą (Draft)
+      </button>
+      <button type="submit" :disabled="saving" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-xs transition-colors disabled:opacity-50">
+        Zapisz jako gotową (Ready)
+      </button>
+    </div>
+
+  </form>
+</div>
+
+<script>
+function invoiceEditor() {
+  const editData = {{ edit_invoice | tojson | safe if edit_invoice else 'null' }};
+  const defaultSeller = {
+    nip: "{{ profile.nip if profile else '' }}",
+    nazwa: "{{ profile.nazwa if profile else '' }}",
+    adres: "{{ profile.adres if profile and profile.adres else '' }}",
+    kraj: "PL"
+  };
+  const emptyParty = { nip: "", nazwa: "", adres: "", kraj: "PL" };
+  const today = new Date().toISOString().slice(0, 10);
+  const due14 = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+  const contractorsList = {{ contractors | tojson | safe if contractors else '[]' }};
+
+  const initialItems = (editData && Array.isArray(editData.pozycje) && editData.pozycje.length > 0)
+    ? editData.pozycje.map(p => ({
+        opis: p.opis || "",
+        ilosc: Number(p.ilosc || 1),
+        jednostka: p.jednostka || "szt",
+        cena_jednostkowa_netto: Number(p.cena_jednostkowa_netto || 0),
+        stawka_vat: String(p.stawka_vat || "23"),
+        wartosc_netto: Number(p.wartosc_netto || 0),
+        kwota_vat: Number(p.kwota_vat || 0),
+        wartosc_brutto: Number(p.wartosc_brutto || 0)
+      }))
+    : [
+        { opis: "", ilosc: 1, jednostka: "szt", cena_jednostkowa_netto: 0, stawka_vat: "23", wartosc_netto: 0, kwota_vat: 0, wartosc_brutto: 0 }
+      ];
+
+  return {
+    original_numer: (editData && !editData._is_copy && editData.numer) ? editData.numer : null,
+    typ: (editData && editData.typ) ? editData.typ : "sprzedaz",
+    rodzaj_faktury: (editData && editData.rodzaj_faktury) ? editData.rodzaj_faktury : "VAT",
+    nr_faktury_korygowanej: (editData && editData.nr_faktury_korygowanej) ? editData.nr_faktury_korygowanej : "",
+    data_faktury_korygowanej: (editData && editData.data_faktury_korygowanej) ? editData.data_faktury_korygowanej : "",
+    przyczyna_korekty: (editData && editData.przyczyna_korekty) ? editData.przyczyna_korekty : "",
+    numer: (editData && editData.numer) ? editData.numer : "",
+    waluta: (editData && editData.waluta) ? editData.waluta : "PLN",
+    data_wystawienia: (editData && editData.data_wystawienia) ? editData.data_wystawienia : today,
+    data_sprzedazy: (editData && editData.data_sprzedazy) ? editData.data_sprzedazy : today,
+    miejsce_wystawienia: (editData && editData.miejsce_wystawienia) ? editData.miejsce_wystawienia : "",
+    stan: (editData && editData.stan) ? editData.stan : "draft",
+    ksef_status: (editData && editData.ksef_status) ? editData.ksef_status : "not-send",
+    rachunek_bankowy: (editData && editData.rachunek_bankowy !== undefined && editData.rachunek_bankowy !== null)
+      ? editData.rachunek_bankowy
+      : "{{ profile.rachunek_bankowy if profile and profile.rachunek_bankowy else '' }}",
+    forma_platnosci: (editData && editData.forma_platnosci) ? editData.forma_platnosci : "przelew",
+    termin_platnosci: (editData && editData.termin_platnosci) ? editData.termin_platnosci : due14,
+    contractors: contractorsList,
+    uwagi: (editData && editData.uwagi) ? editData.uwagi : "",
+    sprzedawca: (editData && editData.sprzedawca) ? { ...emptyParty, ...editData.sprzedawca } : { ...defaultSeller },
+    nabywca: (editData && editData.nabywca) ? { ...emptyParty, ...editData.nabywca } : { ...emptyParty },
+    pozycje: initialItems,
+    saving: false,
+    fetchingMF: false,
+    errorMessage: "",
+    successMessage: "",
+
+    async fetchBuyerFromMF() {
+      this.errorMessage = "";
+      const nip = (this.nabywca.nip || "").replace(/[^0-9]/g, "");
+      if (nip.length !== 10) {
+        this.errorMessage = "Podaj poprawny 10-cyfrowy NIP nabywcy, aby pobrać dane z MF.";
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      this.fetchingMF = true;
+      try {
+        const resp = await fetch(`/faktury/kontrahent-mf?nip=${encodeURIComponent(nip)}`);
+        const data = await resp.json();
+        if (!resp.ok) {
+          this.errorMessage = data.detail || "Nie udało się pobrać danych z MF.";
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
+          this.nabywca.nip = data.nip || nip;
+          this.nabywca.nazwa = data.nazwa || this.nabywca.nazwa;
+          this.nabywca.adres = data.adres || this.nabywca.adres;
+          this.nabywca.kraj = "PL";
+        }
+      } catch (err) {
+        this.errorMessage = "Błąd połączenia z serwerem: " + err.message;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } finally {
+        this.fetchingMF = false;
+      }
+    },
+
+    selectContractor(nip) {
+      if (!nip) return;
+      const found = this.contractors.find(c => c.nip === nip);
+      if (!found) return;
+      if (this.typ === "sprzedaz") {
+        this.nabywca = { ...found };
+      } else {
+        this.sprzedawca = { ...found };
+      }
+    },
+
+    onTypChange() {
+      if (this.typ === "sprzedaz") {
+        this.sprzedawca = { ...defaultSeller };
+        this.nabywca = { ...emptyParty };
+        this.rachunek_bankowy = "{{ profile.rachunek_bankowy if profile and profile.rachunek_bankowy else '' }}";
+      } else {
+        this.sprzedawca = { ...emptyParty };
+        this.nabywca = { ...defaultSeller };
+        this.rachunek_bankowy = "";
+      }
+    },
+
+    addItem() {
+      this.pozycje.push({ opis: "", ilosc: 1, jednostka: "szt", cena_jednostkowa_netto: 0, stawka_vat: "23", wartosc_netto: 0, kwota_vat: 0, wartosc_brutto: 0 });
+    },
+
+    removeItem(index) {
+      if (this.pozycje.length > 1) {
+        this.pozycje.splice(index, 1);
+      }
+    },
+
+    recalcItem(item) {
+      const ilosc = Number(item.ilosc) || 0;
+      const cena = Number(item.cena_jednostkowa_netto) || 0;
+      const netto = Math.round(ilosc * cena * 100) / 100;
+      const rateNum = ["23", "8", "5", "0"].includes(item.stawka_vat) ? Number(item.stawka_vat) : 0;
+      const vat = Math.round(netto * (rateNum / 100) * 100) / 100;
+      item.wartosc_netto = netto;
+      item.kwota_vat = vat;
+      item.wartosc_brutto = Math.round((netto + vat) * 100) / 100;
+    },
+
+    totals() {
+      return this.pozycje.reduce((acc, item) => {
+        acc.netto += Number(item.wartosc_netto) || 0;
+        acc.vat += Number(item.kwota_vat) || 0;
+        acc.brutto += Number(item.wartosc_brutto) || 0;
+        return acc;
+      }, { netto: 0, vat: 0, brutto: 0 });
+    },
+
+    formatMoney(val) {
+      return (Number(val) || 0).toFixed(2);
+    },
+
+    async submitInvoice(targetStan) {
+      this.errorMessage = "";
+      this.successMessage = "";
+      this.stan = targetStan;
+      this.saving = true;
+
+      try {
+        const payload = {
+          original_numer: this.original_numer,
+          typ: this.typ,
+          rodzaj_faktury: this.rodzaj_faktury,
+          nr_faktury_korygowanej: this.nr_faktury_korygowanej || null,
+          data_faktury_korygowanej: this.data_faktury_korygowanej || null,
+          przyczyna_korekty: this.przyczyna_korekty || null,
+          numer: this.numer,
+          waluta: this.waluta,
+          data_wystawienia: this.data_wystawienia,
+          data_sprzedazy: this.data_sprzedazy || this.data_wystawienia,
+          miejsce_wystawienia: this.miejsce_wystawienia || null,
+          stan: targetStan,
+          ksef_status: this.ksef_status,
+          rachunek_bankowy: this.rachunek_bankowy || null,
+          forma_platnosci: this.forma_platnosci,
+          termin_platnosci: this.termin_platnosci || null,
+          uwagi: this.uwagi || null,
+          sprzedawca: this.sprzedawca,
+          nabywca: this.nabywca,
+          pozycje: this.pozycje
+        };
+
+        const resp = await fetch("/faktury/nowa", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          this.errorMessage = data.detail || "Błąd zapisu faktury.";
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
+          this.successMessage = data.message || "Faktura została zapisana.";
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          setTimeout(() => { window.location.href = "/faktury"; }, 800);
+        }
+      } catch (err) {
+        this.errorMessage = "Błąd połączenia z serwerem: " + err.message;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } finally {
+        this.saving = false;
+      }
+    }
+  };
+}
+</script>
+{% endblock %}

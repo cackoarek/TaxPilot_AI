@@ -66,6 +66,15 @@ class Invoice:
     data_faktury_korygowanej: Optional[str] = None
     rachunek_bankowy: Optional[str] = None
     relokacja: Optional[Dict[str, Any]] = None
+    stan: str = "ready"  # "draft" (nie podlega księgowaniu) lub "ready" (gotowa)
+    ksef_status: str = "not-send"  # "not-send" lub "send"
+    miejsce_wystawienia: Optional[str] = None
+    forma_platnosci: Optional[str] = None
+    termin_platnosci: Optional[str] = None
+    uwagi: Optional[str] = None
+    payment_status: str = "unpaid"  # "unpaid" lub "paid"
+    payment_date: Optional[str] = None
+    audit_log: List[Dict[str, str]] = field(default_factory=list)
 
     @property
     def czy_korekta(self) -> bool:
@@ -157,6 +166,15 @@ class Invoice:
             "data_faktury_korygowanej": self.data_faktury_korygowanej,
             "rachunek_bankowy": self.rachunek_bankowy,
             "relokacja": self.relokacja,
+            "stan": self.stan,
+            "ksef_status": self.ksef_status,
+            "miejsce_wystawienia": self.miejsce_wystawienia,
+            "forma_platnosci": self.forma_platnosci,
+            "termin_platnosci": self.termin_platnosci,
+            "uwagi": self.uwagi,
+            "payment_status": self.payment_status,
+            "payment_date": self.payment_date,
+            "audit_log": self.audit_log,
             "sprzedawca": asdict(self.sprzedawca),
             "nabywca": asdict(self.nabywca),
             "suma_netto": str(self.suma_netto),
@@ -242,4 +260,13 @@ class Invoice:
             data_faktury_korygowanej=data.get("data_faktury_korygowanej"),
             rachunek_bankowy=data.get("rachunek_bankowy"),
             relokacja=data.get("relokacja"),
+            stan=data.get("stan", "ready"),
+            ksef_status=data.get("ksef_status", "not-send"),
+            miejsce_wystawienia=data.get("miejsce_wystawienia"),
+            forma_platnosci=data.get("forma_platnosci"),
+            termin_platnosci=data.get("termin_platnosci"),
+            uwagi=data.get("uwagi"),
+            payment_status=data.get("payment_status", "unpaid"),
+            payment_date=data.get("payment_date"),
+            audit_log=list(data.get("audit_log", [])),
         )

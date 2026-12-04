@@ -387,6 +387,7 @@ async def update_tax_settings(
     zasada_odliczen: Optional[str] = Form(None),
     metoda_zdrowotna: Optional[str] = Form(None),
     prog_zdrowotnej_uproszczony: Optional[str] = Form(None),
+    rachunek_bankowy: Optional[str] = Form(None),
 ):
     """Zapisuje zmienne parametry podatkowe i składkowe JDG w profil.json firmy."""
     ctx = get_global_context(request)
@@ -413,6 +414,9 @@ async def update_tax_settings(
         metoda_zdrowotna=metoda_zdrowotna,
         prog_zdrowotnej_uproszczony=prog_zdrowotnej_uproszczony,
     )
+    if rachunek_bankowy is not None:
+        profile.rachunek_bankowy = rachunek_bankowy.strip() or None
+        profile.save()
 
     logger.info(
         "Zaktualizowano parametry firmy %s: stawka=%.1f%%, ZUS=%s, chorobowe=%s, VAT=%s, zasada=%s, zdrowotna=%s",

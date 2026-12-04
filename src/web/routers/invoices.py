@@ -13,11 +13,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from src.core.company import CompanyProfile
-from src.core.invoice import InvoiceType
+from src.core.invoice import Invoice, InvoiceItem, InvoiceParty, InvoiceType
 from src.core.io import atomic_write_bytes
 from src.level_1_ingestion.invoice_storage import InvoiceStorage
 from src.level_1_ingestion.ksef_client import KSeFClient
@@ -136,6 +136,24 @@ def get_month_invoices_summary(
 
     all_invoices = InvoiceStorage.list_invoices(profile, rok, miesiac, typ=typ_enum)
 
+    # Dołącz faktury w stanie 'draft' (nie podlegają księgowaniu, ale są widoczne w Magazynie Faktur)
+    types_to_check = [typ_enum] if typ_enum else [InvoiceType.SPRZEDAZ, InvoiceType.KOSZT]
+    for check_type in types_to_check:
+        ext_dir = InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=check_type)
+        if ext_dir.exists():
+            for json_file in sorted(ext_dir.glob("*.json")):
+                try:
+                    data = json.loads(json_file.read_text(encoding="utf-8"))
+                    if data.get("stan") == "draft":
+                        inv = Invoice.from_dict(data)
+                        inv.typ = check_type
+                        inv.zrodlo = "NON_KSEF"
+                        if not getattr(inv, "plik_zrodlowy", None):
+                            inv.plik_zrodlowy = str(json_file)
+                        all_invoices.append(inv)
+                except Exception:
+                    continue
+
     sprzedaz_invoices = [i for i in all_invoices if i.typ == InvoiceType.SPRZEDAZ]
     koszty_invoices = [i for i in all_invoices if i.typ == InvoiceType.KOSZT]
 
@@ -176,6 +194,797 @@ def get_month_invoices_summary(
         "non_ksef_count": non_ksef_count,
         "relokacje": relokacje,
     }
+
+
+def _generate_next_invoice_number(
+    profile: CompanyProfile,
+    rok: str,
+    miesiac: str,
+    typ: InvoiceType,
+    is_draft: bool = False,
+) -> str:
+    """Generuje kolejny unikalny numer faktury (DRAFT-YYYY-MM-NNN lub FV/YYYY/MM/NNN) na podstawie istniejących dokumentów."""
+    miesiac_str = str(miesiac).zfill(2)
+    max_seq = 0
+    pattern = (
+        re.compile(rf"^DRAFT-{re.escape(rok)}-{re.escape(miesiac_str)}-(\d+)$")
+        if is_draft
+        else re.compile(rf"^FV/{re.escape(rok)}/{re.escape(miesiac_str)}/(\d+)$")
+    )
+
+    dirs_to_scan = [InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac_str, typ=typ)]
+    if not is_draft:
+        dirs_to_scan.append(
+            InvoiceStorage.get_ksef_sprzedaz_dir(profile, rok, miesiac_str)
+            if typ == InvoiceType.SPRZEDAZ
+            else InvoiceStorage.get_ksef_koszty_dir(profile, rok, miesiac_str)
+        )
+
+    for folder in dirs_to_scan:
+        if not folder.exists():
+            continue
+        for json_file in folder.glob("*.json"):
+            try:
+                data = json.loads(json_file.read_text(encoding="utf-8"))
+                num = str(data.get("numer", "")).strip()
+                m = pattern.match(num)
+                if m:
+                    max_seq = max(max_seq, int(m.group(1)))
+            except Exception:
+                continue
+
+    next_seq = max_seq + 1
+    if is_draft:
+        return f"DRAFT-{rok}-{miesiac_str}-{next_seq:03d}"
+    return f"FV/{rok}/{miesiac_str}/{next_seq:03d}"
+
+
+def _load_contractors(profile: Optional[CompanyProfile]) -> List[Dict[str, str]]:
+    """Wczytuje listę zapisanych kontrahentów z pliku firmy/{NIP}/kontrahenci.json."""
+    if not profile:
+        return []
+    path = profile.katalog_firmy / "kontrahenci.json"
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_contractor(profile: CompanyProfile, party: InvoiceParty) -> None:
+    """Dodaje lub aktualizuje kontrahenta w słowniku firmy/{NIP}/kontrahenci.json."""
+    if not party.nip or not party.nazwa or party.nip == profile.nip:
+        return
+    path = profile.katalog_firmy / "kontrahenci.json"
+    contractors = _load_contractors(profile)
+    updated = False
+    for c in contractors:
+        if c.get("nip") == party.nip:
+            c["nazwa"] = party.nazwa
+            if party.adres:
+                c["adres"] = party.adres
+            c["kraj"] = party.kraj or "PL"
+            updated = True
+            break
+    if not updated:
+        contractors.append(
+            {
+                "nip": party.nip,
+                "nazwa": party.nazwa,
+                "adres": party.adres or "",
+                "kraj": party.kraj or "PL",
+            }
+        )
+    contractors.sort(key=lambda x: x.get("nazwa", "").lower())
+    atomic_write_bytes(path, json.dumps(contractors, indent=2, ensure_ascii=False).encode("utf-8"))
+
+
+@router.get("/pdf")
+async def download_invoice_pdf(
+    request: Request,
+    numer: str = Query(...),
+    typ: str = Query("sprzedaz"),
+):
+    """Generuje i zwraca wydruk PDF dla wybranej faktury."""
+    from src.level_1_ingestion.invoice_pdf_builder import build_invoice_pdf
+
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    rok = ctx["rok"]
+    miesiac = ctx["miesiac"]
+
+    if not profile:
+        raise HTTPException(status_code=400, detail="Brak aktywnego profilu firmy.")
+
+    typ_enum = InvoiceType.SPRZEDAZ if typ == "sprzedaz" else InvoiceType.KOSZT
+    ext_dir = InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=typ_enum)
+    target_invoice: Optional[Invoice] = None
+
+    for folder in (
+        ext_dir,
+        InvoiceStorage.get_ksef_sprzedaz_dir(profile, rok, miesiac)
+        if typ_enum == InvoiceType.SPRZEDAZ
+        else InvoiceStorage.get_ksef_koszty_dir(profile, rok, miesiac),
+    ):
+        if not folder.exists():
+            continue
+        for json_file in sorted(folder.glob("*.json")):
+            try:
+                data = json.loads(json_file.read_text(encoding="utf-8"))
+                if str(data.get("numer", "")).strip() == numer.strip():
+                    target_invoice = Invoice.from_dict(data)
+                    break
+            except Exception:
+                continue
+        if target_invoice:
+            break
+
+    if not target_invoice:
+        raise HTTPException(status_code=404, detail=f"Nie znaleziono faktury {numer}.")
+
+    pdf_bytes = build_invoice_pdf(target_invoice)
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", numer.strip()) or "faktura"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}.pdf"'},
+    )
+
+
+@router.post("/oplac", response_class=HTMLResponse)
+async def toggle_invoice_payment(
+    request: Request,
+    numer: str = Query(...),
+    typ: str = Query("sprzedaz"),
+    tab: str = Query("all"),
+):
+    """Przełącza status płatności faktury (unpaid <-> paid) i zapisuje wpis w audit_log."""
+    from datetime import date, datetime
+
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    rok = ctx["rok"]
+    miesiac = ctx["miesiac"]
+
+    if not profile:
+        raise HTTPException(status_code=400, detail="Brak aktywnego profilu firmy.")
+
+    typ_enum = InvoiceType.SPRZEDAZ if typ == "sprzedaz" else InvoiceType.KOSZT
+    ext_dir = InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=typ_enum)
+
+    if ext_dir.exists():
+        for json_file in ext_dir.glob("*.json"):
+            try:
+                data = json.loads(json_file.read_text(encoding="utf-8"))
+                if str(data.get("numer", "")).strip() == numer.strip():
+                    current = data.get("payment_status", "unpaid")
+                    new_status = "paid" if current != "paid" else "unpaid"
+                    data["payment_status"] = new_status
+                    data["payment_date"] = date.today().isoformat() if new_status == "paid" else None
+                    log = list(data.get("audit_log", []))
+                    log.append(
+                        {
+                            "timestamp": datetime.now().isoformat(timespec="seconds"),
+                            "action": f"payment_{new_status}",
+                            "detail": "Oznaczono jako opłaconą"
+                            if new_status == "paid"
+                            else "Cofnięto status opłacenia",
+                        }
+                    )
+                    data["audit_log"] = log
+                    json_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+                    break
+            except Exception:
+                continue
+
+    typ_filter = None if tab == "all" else tab
+    summary = get_month_invoices_summary(profile, rok, miesiac, typ_filter=typ_filter)
+    return templates.TemplateResponse(
+        request,
+        "partials/invoices_table.html",
+        {**ctx, "summary": summary, "tab": tab},
+    )
+
+
+@router.post("/wyslij-ksef", response_class=HTMLResponse)
+async def send_invoice_to_ksef(
+    request: Request,
+    numer: str = Query(...),
+    typ: str = Query("sprzedaz"),
+    tab: str = Query("all"),
+):
+    """Wysyła fakturę ready do KSeF 2.0 (lub informuje o braku konfiguracji tokena KSeF)."""
+    from datetime import datetime
+
+    from src.level_1_ingestion.ksef_xml_builder import build_fa2_xml
+
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    rok = ctx["rok"]
+    miesiac = ctx["miesiac"]
+
+    if not profile:
+        raise HTTPException(status_code=400, detail="Brak aktywnego profilu firmy.")
+
+    alert_html = ""
+    if not profile.ksef or not profile.ksef.token:
+        alert_html = (
+            '<div class="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg text-xs font-medium">'
+            'Brak skonfigurowanego tokena KSeF w <a href="/ustawienia" class="underline font-bold">Ustawieniach</a>. '
+            "Możesz pobrać wygenerowany plik <strong>XML FA(2)</strong> przyciskiem obok."
+            "</div>"
+        )
+    else:
+        typ_enum = InvoiceType.SPRZEDAZ if typ == "sprzedaz" else InvoiceType.KOSZT
+        ext_dir = InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=typ_enum)
+        if ext_dir.exists():
+            for json_file in ext_dir.glob("*.json"):
+                try:
+                    data = json.loads(json_file.read_text(encoding="utf-8"))
+                    if str(data.get("numer", "")).strip() == numer.strip():
+                        if data.get("stan") == "draft":
+                            alert_html = (
+                                '<div class="p-3 bg-red-50 border border-red-200 text-red-800 rounded-lg text-xs font-medium">'
+                                f"Faktura <strong>{numer}</strong> ma stan Draft — najpierw oznacz ją jako Gotową (Ready)."
+                                "</div>"
+                            )
+                            break
+                        inv = Invoice.from_dict(data)
+                        xml_content = build_fa2_xml(inv)
+                        try:
+                            ksef_client = KSeFClient(profile)
+                            ksef_res = ksef_client.send_invoice_xml(xml_content)
+                            data["ksef_status"] = "send"
+                            data["ksef_numer_referencyjny"] = ksef_res.get("ksef_number") or ksef_res.get(
+                                "invoice_reference"
+                            )
+                            data["ksef_session_reference"] = ksef_res.get("session_reference")
+                            log = list(data.get("audit_log", []))
+                            log.append(
+                                {
+                                    "timestamp": datetime.now().isoformat(timespec="seconds"),
+                                    "action": "ksef_send",
+                                    "detail": f"Wysłano XML FA(2) do KSeF ({profile.ksef.srodowisko}), sesja: {ksef_res.get('session_reference')}",
+                                }
+                            )
+                            data["audit_log"] = log
+                            json_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+                            alert_html = (
+                                '<div class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-lg text-xs font-medium">'
+                                f"Faktura <strong>{numer}</strong> została wysłana do KSeF ({profile.ksef.srodowisko}). "
+                                f"Sesja: <code>{ksef_res.get('session_reference')}</code> "
+                                f'<a href="/faktury/upo?session_ref={ksef_res.get("session_reference")}" class="underline font-bold ml-2">Pobierz UPO</a>'
+                                "</div>"
+                            )
+                        except Exception as ksef_err:
+                            alert_html = (
+                                '<div class="p-3 bg-red-50 border border-red-200 text-red-800 rounded-lg text-xs font-medium">'
+                                f"Błąd wysyłki faktury <strong>{numer}</strong> do KSeF: {ksef_err}"
+                                "</div>"
+                            )
+                        break
+                except Exception:
+                    continue
+
+    typ_filter = None if tab == "all" else tab
+    summary = get_month_invoices_summary(profile, rok, miesiac, typ_filter=typ_filter)
+    return templates.TemplateResponse(
+        request,
+        "partials/invoices_table.html",
+        {**ctx, "summary": summary, "tab": tab, "upload_alert": alert_html or None},
+    )
+
+
+@router.get("/upo")
+async def download_ksef_upo(
+    request: Request,
+    session_ref: str = Query(...),
+):
+    """Pobiera UPO (Urzędowe Poświadczenie Odbioru) dla wysłanej sesji KSeF."""
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    if not profile:
+        raise HTTPException(status_code=400, detail="Brak aktywnego profilu firmy.")
+
+    try:
+        ksef_client = KSeFClient(profile)
+        upo_xml = ksef_client.fetch_session_upo(session_ref)
+        safe_ref = re.sub(r"[^a-zA-Z0-9._-]", "_", session_ref)
+        return Response(
+            content=upo_xml,
+            media_type="application/xml",
+            headers={"Content-Disposition": f'attachment; filename="UPO_{safe_ref}.xml"'},
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Nie udało się pobrać UPO z KSeF: {e}")
+
+
+@router.get("/xml")
+async def download_invoice_ksef_xml(
+    request: Request,
+    numer: str = Query(...),
+    typ: str = Query("sprzedaz"),
+):
+    """Generuje i zwraca plik XML zgodny ze schemą KSeF FA(2) dla wybranej faktury."""
+    from src.level_1_ingestion.ksef_xml_builder import build_fa2_xml
+
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    rok = ctx["rok"]
+    miesiac = ctx["miesiac"]
+
+    if not profile:
+        raise HTTPException(status_code=400, detail="Brak aktywnego profilu firmy.")
+
+    typ_enum = InvoiceType.SPRZEDAZ if typ == "sprzedaz" else InvoiceType.KOSZT
+    ext_dir = InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=typ_enum)
+    target_invoice: Optional[Invoice] = None
+
+    if ext_dir.exists():
+        for json_file in sorted(ext_dir.glob("*.json")):
+            try:
+                data = json.loads(json_file.read_text(encoding="utf-8"))
+                if str(data.get("numer", "")).strip() == numer.strip():
+                    target_invoice = Invoice.from_dict(data)
+                    break
+            except Exception:
+                continue
+
+    if not target_invoice:
+        raise HTTPException(status_code=404, detail=f"Nie znaleziono faktury {numer}.")
+
+    xml_content = build_fa2_xml(target_invoice)
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", numer.strip()) or "faktura"
+    return Response(
+        content=xml_content,
+        media_type="application/xml",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}_FA2.xml"'},
+    )
+
+
+@router.get("/kontrahent-mf")
+async def fetch_contractor_from_mf(nip: str = Query(...)):
+    """Pobiera dane kontrahenta z Białej Listy MF po numerze NIP."""
+    from src.level_1_ingestion.company_fetcher import CompanyFetcher
+
+    clean_nip = re.sub(r"[^0-9]", "", nip or "")
+    if len(clean_nip) != 10:
+        raise HTTPException(status_code=400, detail="NIP musi składać się z 10 cyfr.")
+
+    data = CompanyFetcher.fetch_company_info(clean_nip)
+    if not data or not data.get("nazwa"):
+        raise HTTPException(status_code=404, detail=f"Nie znaleziono podmiotu o NIP {clean_nip} w rejestrze MF.")
+
+    return JSONResponse(
+        {
+            "nip": clean_nip,
+            "nazwa": data.get("nazwa", ""),
+            "adres": data.get("adres", ""),
+            "status_vat": data.get("status_vat", ""),
+        }
+    )
+
+
+@router.get("/nowa", response_class=HTMLResponse)
+async def new_invoice_editor(request: Request):
+    """Widok edytora nowej faktury zgodnej z KSeF 2.0."""
+    ctx = get_global_context(request)
+    return templates.TemplateResponse(
+        request,
+        "pages/invoice_editor.html",
+        {**ctx, "edit_invoice": None, "contractors": _load_contractors(ctx.get("profile"))},
+    )
+
+
+@router.get("/edytuj", response_class=HTMLResponse)
+async def edit_draft_invoice(
+    request: Request,
+    numer: str = Query(...),
+    typ: str = Query("sprzedaz"),
+):
+    """Widok edytora dla istniejącej faktury roboczej (draft)."""
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    rok = ctx["rok"]
+    miesiac = ctx["miesiac"]
+
+    edit_data = None
+    if profile:
+        typ_enum = InvoiceType.SPRZEDAZ if typ == "sprzedaz" else InvoiceType.KOSZT
+        ext_dir = InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=typ_enum)
+        if ext_dir.exists():
+            for json_file in sorted(ext_dir.glob("*.json")):
+                try:
+                    data = json.loads(json_file.read_text(encoding="utf-8"))
+                    if str(data.get("numer", "")).strip() == numer.strip():
+                        edit_data = data
+                        break
+                except Exception:
+                    continue
+
+    return templates.TemplateResponse(
+        request,
+        "pages/invoice_editor.html",
+        {**ctx, "edit_invoice": edit_data, "contractors": _load_contractors(profile)},
+    )
+
+
+@router.post("/nowa")
+async def create_new_invoice(request: Request):
+    """Zapisuje nową fakturę z edytora KSeF 2.0 (stan: draft/ready, ksef_status: not-send/send)."""
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    if not profile:
+        raise HTTPException(status_code=400, detail="Brak aktywnego profilu firmy.")
+
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Niepoprawny format danych JSON.")
+
+    stan = payload.get("stan", "draft")
+    if stan not in ("draft", "ready"):
+        stan = "draft"
+
+    numer = (payload.get("numer") or "").strip()
+    data_wystawienia = (payload.get("data_wystawienia") or "").strip()
+    if not data_wystawienia:
+        from datetime import date
+
+        data_wystawienia = date.today().isoformat()
+
+    typ_str = payload.get("typ", "sprzedaz")
+    typ = InvoiceType.SPRZEDAZ if typ_str == "sprzedaz" else InvoiceType.KOSZT
+
+    parts = data_wystawienia.split("-")
+    calc_rok = parts[0] if len(parts) >= 2 and parts[0].isdigit() else ctx["rok"]
+    calc_miesiac = parts[1].zfill(2) if len(parts) >= 2 and parts[1].isdigit() else ctx["miesiac"]
+
+    if not numer:
+        numer = _generate_next_invoice_number(profile, calc_rok, calc_miesiac, typ, is_draft=(stan == "draft"))
+
+    ksef_status = payload.get("ksef_status", "not-send")
+    if ksef_status not in ("not-send", "send"):
+        ksef_status = "not-send"
+
+    sprz_data = payload.get("sprzedawca") or {}
+    nab_data = payload.get("nabywca") or {}
+    if stan == "ready" and (
+        not sprz_data.get("nip") or not sprz_data.get("nazwa") or not nab_data.get("nip") or not nab_data.get("nazwa")
+    ):
+        raise HTTPException(status_code=400, detail="Dane sprzedawcy i nabywcy (NIP oraz nazwa) są wymagane.")
+
+    sprzedawca = InvoiceParty(
+        nip=str(sprz_data.get("nip", "")),
+        nazwa=str(sprz_data.get("nazwa", "")).strip(),
+        kraj=str(sprz_data.get("kraj", "PL")).strip().upper() or "PL",
+        adres=(sprz_data.get("adres") or None),
+    )
+    nabywca = InvoiceParty(
+        nip=str(nab_data.get("nip", "")),
+        nazwa=str(nab_data.get("nazwa", "")).strip(),
+        kraj=str(nab_data.get("kraj", "PL")).strip().upper() or "PL",
+        adres=(nab_data.get("adres") or None),
+    )
+
+    raw_items = payload.get("pozycje") or []
+    if not raw_items:
+        raise HTTPException(status_code=400, detail="Faktura musi zawierać co najmniej jedną pozycję.")
+
+    pozycje: List[InvoiceItem] = []
+    suma_netto = Decimal("0.00")
+    suma_vat = Decimal("0.00")
+    suma_brutto = Decimal("0.00")
+    stawki_netto: Dict[str, Decimal] = {}
+    stawki_vat: Dict[str, Decimal] = {}
+
+    for raw_item in raw_items:
+        ilosc = Decimal(str(raw_item.get("ilosc", 1)))
+        cena = Decimal(str(raw_item.get("cena_jednostkowa_netto", 0)))
+        stawka_vat = str(raw_item.get("stawka_vat", "23")).strip()
+        netto = (ilosc * cena).quantize(Decimal("0.01"))
+        if stawka_vat in ("23", "8", "5", "0"):
+            vat = (netto * Decimal(stawka_vat) / Decimal("100")).quantize(Decimal("0.01"))
+        else:
+            vat = Decimal("0.00")
+        brutto = netto + vat
+
+        pozycje.append(
+            InvoiceItem(
+                opis=str(raw_item.get("opis", "")).strip() or "Usługa / towar",
+                ilosc=ilosc,
+                jednostka=str(raw_item.get("jednostka", "szt")).strip() or "szt",
+                cena_jednostkowa_netto=cena,
+                wartosc_netto=netto,
+                stawka_vat=stawka_vat,
+                kwota_vat=vat,
+                wartosc_brutto=brutto,
+            )
+        )
+        suma_netto += netto
+        suma_vat += vat
+        suma_brutto += brutto
+        stawki_netto[stawka_vat] = stawki_netto.get(stawka_vat, Decimal("0.00")) + netto
+        stawki_vat[stawka_vat] = stawki_vat.get(stawka_vat, Decimal("0.00")) + vat
+
+    # Okres zapisu na podstawie daty wystawienia (YYYY-MM-DD) lub kontekstu
+    parts = data_wystawienia.split("-")
+    rok = parts[0] if len(parts) >= 2 and parts[0].isdigit() else ctx["rok"]
+    miesiac = parts[1].zfill(2) if len(parts) >= 2 and parts[1].isdigit() else ctx["miesiac"]
+
+    invoice = Invoice(
+        numer=numer,
+        data_wystawienia=data_wystawienia,
+        data_sprzedazy=(payload.get("data_sprzedazy") or data_wystawienia),
+        sprzedawca=sprzedawca,
+        nabywca=nabywca,
+        typ=typ,
+        suma_netto=suma_netto,
+        suma_vat=suma_vat,
+        suma_brutto=suma_brutto,
+        waluta=str(payload.get("waluta", "PLN")).strip().upper() or "PLN",
+        pozycje=pozycje,
+        stawki_netto=stawki_netto,
+        stawki_vat=stawki_vat,
+        zrodlo="NON_KSEF",
+        rodzaj_faktury=str(payload.get("rodzaj_faktury", "VAT")).strip().upper() or "VAT",
+        przyczyna_korekty=payload.get("przyczyna_korekty") or None,
+        nr_faktury_korygowanej=payload.get("nr_faktury_korygowanej") or None,
+        data_faktury_korygowanej=payload.get("data_faktury_korygowanej") or None,
+        rachunek_bankowy=payload.get("rachunek_bankowy") or None,
+        stan=stan,
+        ksef_status=ksef_status,
+        miejsce_wystawienia=payload.get("miejsce_wystawienia") or None,
+        forma_platnosci=payload.get("forma_platnosci") or None,
+        termin_platnosci=payload.get("termin_platnosci") or None,
+        uwagi=payload.get("uwagi") or None,
+    )
+
+    saved_path = InvoiceStorage.save_non_ksef_invoice(profile, invoice, typ=typ, target_rok=rok, target_miesiac=miesiac)
+    _save_contractor(profile, nabywca if typ == InvoiceType.SPRZEDAZ else sprzedawca)
+
+    original_numer = (payload.get("original_numer") or "").strip()
+    if original_numer and original_numer != numer:
+        ext_dir = InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=typ)
+        if ext_dir.exists():
+            for json_file in ext_dir.glob("*.json"):
+                if json_file == saved_path:
+                    continue
+                try:
+                    old_data = json.loads(json_file.read_text(encoding="utf-8"))
+                    if str(old_data.get("numer", "")).strip() == original_numer:
+                        json_file.unlink(missing_ok=True)
+                        break
+                except Exception:
+                    continue
+
+    logger.info(f"Zapisano nową fakturę {numer} (stan={stan}, ksef_status={ksef_status}) -> {saved_path}")
+
+    return JSONResponse(
+        {
+            "status": "ok",
+            "message": f"Zapisano fakturę {numer} (stan: {stan}, KSeF: {ksef_status}).",
+            "path": str(saved_path),
+        }
+    )
+
+
+@router.get("/koryguj", response_class=HTMLResponse)
+async def correct_invoice_to_editor(
+    request: Request,
+    numer: str = Query(...),
+    typ: str = Query("sprzedaz"),
+):
+    """Tworzy fakturę korygującą (KOR) na podstawie wybranej faktury i otwiera ją w edytorze."""
+    from datetime import date
+
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    rok = ctx["rok"]
+    miesiac = ctx["miesiac"]
+
+    corr_data = None
+    if profile:
+        typ_enum = InvoiceType.SPRZEDAZ if typ == "sprzedaz" else InvoiceType.KOSZT
+        search_dirs = [
+            InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=typ_enum),
+            InvoiceStorage.get_ksef_sprzedaz_dir(profile, rok, miesiac)
+            if typ_enum == InvoiceType.SPRZEDAZ
+            else InvoiceStorage.get_ksef_koszty_dir(profile, rok, miesiac),
+        ]
+        for folder in search_dirs:
+            if not folder.exists():
+                continue
+            for json_file in sorted(folder.glob("*.json")):
+                try:
+                    data = json.loads(json_file.read_text(encoding="utf-8"))
+                    if str(data.get("numer", "")).strip() == numer.strip():
+                        today = date.today().isoformat()
+                        data["nr_faktury_korygowanej"] = data.get("numer")
+                        data["data_faktury_korygowanej"] = data.get("data_wystawienia")
+                        data["przyczyna_korekty"] = ""
+                        data["rodzaj_faktury"] = "KOR"
+                        data["numer"] = ""
+                        data["data_wystawienia"] = today
+                        data["data_sprzedazy"] = today
+                        data["stan"] = "draft"
+                        data["ksef_status"] = "not-send"
+                        data["ksef_numer_referencyjny"] = None
+                        data["_is_copy"] = True
+                        corr_data = data
+                        break
+                except Exception:
+                    continue
+            if corr_data:
+                break
+
+    return templates.TemplateResponse(
+        request,
+        "pages/invoice_editor.html",
+        {**ctx, "edit_invoice": corr_data, "contractors": _load_contractors(profile)},
+    )
+
+
+@router.get("/kopiuj", response_class=HTMLResponse)
+async def copy_invoice_to_editor(
+    request: Request,
+    numer: str = Query(...),
+    typ: str = Query("sprzedaz"),
+):
+    """Kopiuje istniejącą fakturę do edytora jako nową fakturę roboczą (Wystaw podobną)."""
+    from datetime import date
+
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    rok = ctx["rok"]
+    miesiac = ctx["miesiac"]
+
+    copy_data = None
+    if profile:
+        typ_enum = InvoiceType.SPRZEDAZ if typ == "sprzedaz" else InvoiceType.KOSZT
+        search_dirs = [
+            InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=typ_enum),
+            InvoiceStorage.get_ksef_sprzedaz_dir(profile, rok, miesiac)
+            if typ_enum == InvoiceType.SPRZEDAZ
+            else InvoiceStorage.get_ksef_koszty_dir(profile, rok, miesiac),
+        ]
+        for folder in search_dirs:
+            if not folder.exists():
+                continue
+            for json_file in sorted(folder.glob("*.json")):
+                try:
+                    data = json.loads(json_file.read_text(encoding="utf-8"))
+                    if str(data.get("numer", "")).strip() == numer.strip():
+                        today = date.today().isoformat()
+                        data["numer"] = ""
+                        data["data_wystawienia"] = today
+                        data["data_sprzedazy"] = today
+                        data["stan"] = "draft"
+                        data["ksef_status"] = "not-send"
+                        data["ksef_numer_referencyjny"] = None
+                        data["_is_copy"] = True
+                        copy_data = data
+                        break
+                except Exception:
+                    continue
+            if copy_data:
+                break
+
+    return templates.TemplateResponse(
+        request,
+        "pages/invoice_editor.html",
+        {**ctx, "edit_invoice": copy_data, "contractors": _load_contractors(profile)},
+    )
+
+
+@router.post("/zmien-stan", response_class=HTMLResponse)
+async def change_invoice_state(
+    request: Request,
+    numer: str = Query(...),
+    typ: str = Query("sprzedaz"),
+    stan: str = Query("ready"),
+    tab: str = Query("all"),
+):
+    """Zmienia stan faktury (np. draft -> ready) z walidacją wymaganych pól."""
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    rok = ctx["rok"]
+    miesiac = ctx["miesiac"]
+
+    if not profile:
+        raise HTTPException(status_code=400, detail="Brak aktywnego profilu firmy.")
+
+    typ_enum = InvoiceType.SPRZEDAZ if typ == "sprzedaz" else InvoiceType.KOSZT
+    ext_dir = InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=typ_enum)
+    alert_html = ""
+
+    if ext_dir.exists():
+        for json_file in ext_dir.glob("*.json"):
+            try:
+                data = json.loads(json_file.read_text(encoding="utf-8"))
+                if str(data.get("numer", "")).strip() == numer.strip():
+                    if stan == "ready":
+                        sprz = data.get("sprzedawca") or {}
+                        nab = data.get("nabywca") or {}
+                        if not sprz.get("nip") or not sprz.get("nazwa") or not nab.get("nip") or not nab.get("nazwa"):
+                            alert_html = (
+                                '<div class="p-3 bg-red-50 border border-red-200 text-red-800 rounded-lg text-xs font-medium">'
+                                f"Nie można oznaczyć faktury <strong>{numer}</strong> jako Ready — uzupełnij NIP i nazwę sprzedawcy oraz nabywcy w edytorze."
+                                "</div>"
+                            )
+                            break
+                    data["stan"] = stan
+                    json_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+                    break
+            except Exception:
+                continue
+
+    typ_filter = None if tab == "all" else tab
+    summary = get_month_invoices_summary(profile, rok, miesiac, typ_filter=typ_filter)
+
+    return templates.TemplateResponse(
+        request,
+        "partials/invoices_table.html",
+        {**ctx, "summary": summary, "tab": tab, "upload_alert": alert_html or None},
+    )
+
+
+@router.post("/usun", response_class=HTMLResponse)
+async def delete_invoice(
+    request: Request,
+    numer: str = Query(...),
+    typ: str = Query("sprzedaz"),
+    tab: str = Query("all"),
+):
+    """Usuwa fakturę z magazynu wybranego okresu i odświeża tabelę faktur."""
+    ctx = get_global_context(request)
+    profile: Optional[CompanyProfile] = ctx.get("profile")
+    rok = ctx["rok"]
+    miesiac = ctx["miesiac"]
+
+    if not profile:
+        raise HTTPException(status_code=400, detail="Brak aktywnego profilu firmy.")
+
+    typ_enum = InvoiceType.SPRZEDAZ if typ == "sprzedaz" else InvoiceType.KOSZT
+    deleted = 0
+
+    for folder in (
+        InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=typ_enum),
+        InvoiceStorage.get_ksef_sprzedaz_dir(profile, rok, miesiac)
+        if typ_enum == InvoiceType.SPRZEDAZ
+        else InvoiceStorage.get_ksef_koszty_dir(profile, rok, miesiac),
+    ):
+        if not folder.exists():
+            continue
+        for json_file in folder.glob("*.json"):
+            try:
+                data = json.loads(json_file.read_text(encoding="utf-8"))
+                if data.get("numer") == numer:
+                    if (
+                        data.get("zrodlo") == "KSEF"
+                        or data.get("ksef_status") == "send"
+                        or data.get("ksef_numer_referencyjny")
+                    ):
+                        continue
+                    json_file.unlink(missing_ok=True)
+                    xml_pair = json_file.with_suffix(".xml")
+                    if xml_pair.exists():
+                        xml_pair.unlink(missing_ok=True)
+                    deleted += 1
+            except Exception:
+                continue
+
+    logger.info(f"Usunięto fakturę {numer} ({typ}) dla {rok}-{miesiac}: {deleted} plików.")
+    typ_filter = None if tab == "all" else tab
+    summary = get_month_invoices_summary(profile, rok, miesiac, typ_filter=typ_filter)
+
+    return templates.TemplateResponse(
+        request,
+        "partials/invoices_table.html",
+        {**ctx, "summary": summary, "tab": tab},
+    )
 
 
 @router.get("", response_class=HTMLResponse)

@@ -6,6 +6,7 @@ oraz automatyczną synchronizacją i zapisem faktur w archiwum firmy.
 
 import base64
 import calendar
+import hashlib
 import json
 import os
 import time
@@ -484,6 +485,91 @@ class KSeFClient:
             return resp.text
 
         raise requests.HTTPError(f"Przekroczono limit zapytań (429) dla faktury {ksef_number}")
+
+    def send_invoice_xml(self, xml_content: str) -> Dict[str, Any]:
+        """
+        Wysyła fakturę XML FA(2) do bramki KSeF 2.0 w ramach sesji interaktywnej online.
+        Zwraca słownik z numerem referencyjnym sesji, faktury oraz numerem KSeF (jeśli dostępny).
+        """
+        self._ensure_authenticated()
+        headers = {
+            "Authorization": f"Bearer {self.access_token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+
+        # 1. Otwarcie sesji interaktywnej
+        open_payload = {
+            "formCode": {
+                "systemCode": "FA (2)",
+                "schemaVersion": "1-0E",
+                "value": "FA",
+            }
+        }
+        open_resp = requests.post(
+            f"{self.base_url}/sessions/online",
+            json=open_payload,
+            headers=headers,
+            timeout=30,
+        )
+        if open_resp.status_code not in (200, 201):
+            raise RuntimeError(f"Błąd otwarcia sesji KSeF ({open_resp.status_code}): {open_resp.text[:300]}")
+
+        session_ref = open_resp.json().get("referenceNumber")
+        if not session_ref:
+            raise RuntimeError("Brak referenceNumber w odpowiedzi otwarcia sesji KSeF.")
+
+        # 2. Wysłanie faktury XML
+        xml_bytes = xml_content.encode("utf-8")
+        xml_hash = base64.b64encode(hashlib.sha256(xml_bytes).digest()).decode("ascii")
+        xml_b64 = base64.b64encode(xml_bytes).decode("ascii")
+        send_payload: Dict[str, Any] = {
+            "invoiceHash": xml_hash,
+            "invoiceSize": len(xml_bytes),
+            "invoicePayload": xml_b64,
+        }
+        send_resp = requests.post(
+            f"{self.base_url}/sessions/online/{session_ref}/invoices",
+            json=send_payload,
+            headers=headers,
+            timeout=30,
+        )
+        if send_resp.status_code not in (200, 201, 202):
+            raise RuntimeError(f"Błąd wysyłki faktury do KSeF ({send_resp.status_code}): {send_resp.text[:300]}")
+
+        send_data = send_resp.json() if send_resp.text else {}
+        inv_ref = send_data.get("referenceNumber") or send_data.get("elementReferenceNumber")
+        ksef_num = send_data.get("ksefNumber")
+
+        # 3. Zamknięcie sesji
+        requests.post(
+            f"{self.base_url}/sessions/online/{session_ref}/close",
+            headers=headers,
+            timeout=15,
+        )
+
+        return {
+            "status": "ok",
+            "session_reference": session_ref,
+            "invoice_reference": inv_ref,
+            "ksef_number": ksef_num,
+        }
+
+    def fetch_session_upo(self, session_reference: str) -> str:
+        """Pobiera UPO (Urzędowe Poświadczenie Odbioru) dla zamkniętej sesji KSeF."""
+        self._ensure_authenticated()
+        headers = {
+            "Authorization": f"Bearer {self.access_token}",
+            "Accept": "application/xml",
+        }
+        resp = requests.get(
+            f"{self.base_url}/sessions/{session_reference}/upo",
+            headers=headers,
+            timeout=30,
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(f"Błąd pobierania UPO ({resp.status_code}): {resp.text[:300]}")
+        return resp.text
 
     def sync_month_invoices(self, rok: str, miesiac: str) -> Dict[str, Any]:
         """

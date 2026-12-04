@@ -13,7 +13,7 @@ from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from src.core.invoice import InvoiceType
+from src.core.invoice import Invoice, InvoiceType
 from src.level_1_ingestion.invoice_storage import InvoiceStorage
 from src.level_1_ingestion.non_ksef_extractor import NonKSeFExtractor
 from src.level_3_tax_settlement.settlement_service import SettlementService
@@ -725,6 +725,28 @@ async def invoice_preview_modal(
         )
         if target_invoice:
             inv_type = other_type
+
+    # Fallback dla faktur w stanie 'draft' (pomijanych przez list_invoices)
+    if not target_invoice:
+        for check_type in (inv_type, InvoiceType.KOSZT if inv_type == InvoiceType.SPRZEDAZ else InvoiceType.SPRZEDAZ):
+            ext_dir = InvoiceStorage.get_non_ksef_extracted_dir(profile, rok, miesiac, typ=check_type)
+            if not ext_dir.exists():
+                continue
+            for json_file in sorted(ext_dir.glob("*.json")):
+                try:
+                    data = json.loads(json_file.read_text(encoding="utf-8"))
+                    if data.get("stan") == "draft" and str(data.get("numer", "")).strip() in (numer, cleaned_numer):
+                        target_invoice = Invoice.from_dict(data)
+                        target_invoice.typ = check_type
+                        target_invoice.zrodlo = "NON_KSEF"
+                        if not getattr(target_invoice, "plik_zrodlowy", None):
+                            target_invoice.plik_zrodlowy = str(json_file)
+                        inv_type = check_type
+                        break
+                except Exception:
+                    continue
+            if target_invoice:
+                break
 
     if not target_invoice:
         raise HTTPException(status_code=404, detail=f"Nie znaleziono faktury: {numer}")
