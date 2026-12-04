@@ -39,10 +39,16 @@ def _register_fonts() -> str:
 def build_invoice_pdf(invoice: Invoice) -> bytes:
     """Generuje profesjonalny wydruk PDF faktury i zwraca bajty."""
     font_name = _register_fonts()
-    font_bold = f"{font_name}-Bold" if font_name == "DejaVuSans" and "DejaVuSans-Bold" in pdfmetrics.getRegisteredFontNames() else ("Helvetica-Bold" if font_name == "Helvetica" else font_name)
+    font_bold = (
+        f"{font_name}-Bold"
+        if font_name == "DejaVuSans" and "DejaVuSans-Bold" in pdfmetrics.getRegisteredFontNames()
+        else ("Helvetica-Bold" if font_name == "Helvetica" else font_name)
+    )
 
     buffer = BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=15 * mm, bottomMargin=15 * mm)
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=15 * mm, bottomMargin=15 * mm
+    )
     styles = getSampleStyleSheet()
     normal = ParagraphStyle("TaxNormal", parent=styles["Normal"], fontName=font_name, fontSize=9, leading=12)
     bold = ParagraphStyle("TaxBold", parent=styles["Normal"], fontName=font_bold, fontSize=9, leading=12)
@@ -66,51 +72,65 @@ def build_invoice_pdf(invoice: Invoice) -> bytes:
 
     # Sprzedawca i Nabywca
     sprz_txt = f"<b>Sprzedawca:</b><br/>{invoice.sprzedawca.nazwa}<br/>NIP: {invoice.sprzedawca.nip}<br/>{invoice.sprzedawca.adres or ''}"
-    nab_txt = f"<b>Nabywca:</b><br/>{invoice.nabywca.nazwa}<br/>NIP: {invoice.nabywca.nip}<br/>{invoice.nabywca.adres or ''}"
+    nab_txt = (
+        f"<b>Nabywca:</b><br/>{invoice.nabywca.nazwa}<br/>NIP: {invoice.nabywca.nip}<br/>{invoice.nabywca.adres or ''}"
+    )
     parties_table = Table([[Paragraph(sprz_txt, normal), Paragraph(nab_txt, normal)]], colWidths=[90 * mm, 90 * mm])
-    parties_table.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("BOX", (0, 0), (0, 0), 0.5, colors.lightgrey),
-        ("BOX", (1, 0), (1, 0), 0.5, colors.lightgrey),
-        ("PADDING", (0, 0), (-1, -1), 6),
-    ]))
+    parties_table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("BOX", (0, 0), (0, 0), 0.5, colors.lightgrey),
+                ("BOX", (1, 0), (1, 0), 0.5, colors.lightgrey),
+                ("PADDING", (0, 0), (-1, -1), 6),
+            ]
+        )
+    )
     elements.append(parties_table)
     elements.append(Spacer(1, 6 * mm))
 
     # Pozycje
-    rows = [[
-        Paragraph("<b>Lp.</b>", bold),
-        Paragraph("<b>Nazwa towaru / usługi</b>", bold),
-        Paragraph("<b>Ilość</b>", bold),
-        Paragraph("<b>J.m.</b>", bold),
-        Paragraph("<b>Cena netto</b>", bold),
-        Paragraph("<b>VAT</b>", bold),
-        Paragraph("<b>Netto</b>", bold),
-        Paragraph("<b>Brutto</b>", bold),
-    ]]
+    rows = [
+        [
+            Paragraph("<b>Lp.</b>", bold),
+            Paragraph("<b>Nazwa towaru / usługi</b>", bold),
+            Paragraph("<b>Ilość</b>", bold),
+            Paragraph("<b>J.m.</b>", bold),
+            Paragraph("<b>Cena netto</b>", bold),
+            Paragraph("<b>VAT</b>", bold),
+            Paragraph("<b>Netto</b>", bold),
+            Paragraph("<b>Brutto</b>", bold),
+        ]
+    ]
     for idx, item in enumerate(invoice.pozycje, start=1):
-        rows.append([
-            str(idx),
-            Paragraph(item.opis, normal),
-            str(item.ilosc),
-            item.jednostka,
-            f"{item.cena_jednostkowa_netto:.2f}",
-            f"{item.stawka_vat}%",
-            f"{item.wartosc_netto:.2f}",
-            f"{item.wartosc_brutto:.2f}",
-        ])
+        rows.append(
+            [
+                str(idx),
+                Paragraph(item.opis, normal),
+                str(item.ilosc),
+                item.jednostka,
+                f"{item.cena_jednostkowa_netto:.2f}",
+                f"{item.stawka_vat}%",
+                f"{item.wartosc_netto:.2f}",
+                f"{item.wartosc_brutto:.2f}",
+            ]
+        )
 
     items_table = Table(rows, colWidths=[10 * mm, 66 * mm, 14 * mm, 14 * mm, 22 * mm, 14 * mm, 20 * mm, 20 * mm])
-    items_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
-        ("FONTNAME", (0, 0), (-1, -1), font_name),
-        ("FONTSIZE", (0, 0), (-1, -1), 8),
-        ("ALIGN", (2, 1), (-1, -1), "RIGHT"),
-        ("ALIGN", (0, 0), (0, -1), "CENTER"),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("PADDING", (0, 0), (-1, -1), 4),
-    ]))
+    items_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                ("FONTNAME", (0, 0), (-1, -1), font_name),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("ALIGN", (2, 1), (-1, -1), "RIGHT"),
+                ("ALIGN", (0, 0), (0, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("PADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
     elements.append(items_table)
     elements.append(Spacer(1, 6 * mm))
 

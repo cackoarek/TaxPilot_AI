@@ -354,11 +354,15 @@ async def toggle_invoice_payment(
                     data["payment_status"] = new_status
                     data["payment_date"] = date.today().isoformat() if new_status == "paid" else None
                     log = list(data.get("audit_log", []))
-                    log.append({
-                        "timestamp": datetime.now().isoformat(timespec="seconds"),
-                        "action": f"payment_{new_status}",
-                        "detail": "Oznaczono jako opłaconą" if new_status == "paid" else "Cofnięto status opłacenia",
-                    })
+                    log.append(
+                        {
+                            "timestamp": datetime.now().isoformat(timespec="seconds"),
+                            "action": f"payment_{new_status}",
+                            "detail": "Oznaczono jako opłaconą"
+                            if new_status == "paid"
+                            else "Cofnięto status opłacenia",
+                        }
+                    )
                     data["audit_log"] = log
                     json_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
                     break
@@ -399,7 +403,7 @@ async def send_invoice_to_ksef(
         alert_html = (
             '<div class="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg text-xs font-medium">'
             'Brak skonfigurowanego tokena KSeF w <a href="/ustawienia" class="underline font-bold">Ustawieniach</a>. '
-            'Możesz pobrać wygenerowany plik <strong>XML FA(2)</strong> przyciskiem obok.'
+            "Możesz pobrać wygenerowany plik <strong>XML FA(2)</strong> przyciskiem obok."
             "</div>"
         )
     else:
@@ -413,7 +417,7 @@ async def send_invoice_to_ksef(
                         if data.get("stan") == "draft":
                             alert_html = (
                                 '<div class="p-3 bg-red-50 border border-red-200 text-red-800 rounded-lg text-xs font-medium">'
-                                f'Faktura <strong>{numer}</strong> ma stan Draft — najpierw oznacz ją jako Gotową (Ready).'
+                                f"Faktura <strong>{numer}</strong> ma stan Draft — najpierw oznacz ją jako Gotową (Ready)."
                                 "</div>"
                             )
                             break
@@ -423,27 +427,31 @@ async def send_invoice_to_ksef(
                             ksef_client = KSeFClient(profile)
                             ksef_res = ksef_client.send_invoice_xml(xml_content)
                             data["ksef_status"] = "send"
-                            data["ksef_numer_referencyjny"] = ksef_res.get("ksef_number") or ksef_res.get("invoice_reference")
+                            data["ksef_numer_referencyjny"] = ksef_res.get("ksef_number") or ksef_res.get(
+                                "invoice_reference"
+                            )
                             data["ksef_session_reference"] = ksef_res.get("session_reference")
                             log = list(data.get("audit_log", []))
-                            log.append({
-                                "timestamp": datetime.now().isoformat(timespec="seconds"),
-                                "action": "ksef_send",
-                                "detail": f"Wysłano XML FA(2) do KSeF ({profile.ksef.srodowisko}), sesja: {ksef_res.get('session_reference')}",
-                            })
+                            log.append(
+                                {
+                                    "timestamp": datetime.now().isoformat(timespec="seconds"),
+                                    "action": "ksef_send",
+                                    "detail": f"Wysłano XML FA(2) do KSeF ({profile.ksef.srodowisko}), sesja: {ksef_res.get('session_reference')}",
+                                }
+                            )
                             data["audit_log"] = log
                             json_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
                             alert_html = (
                                 '<div class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-lg text-xs font-medium">'
-                                f'Faktura <strong>{numer}</strong> została wysłana do KSeF ({profile.ksef.srodowisko}). '
-                                f'Sesja: <code>{ksef_res.get("session_reference")}</code> '
+                                f"Faktura <strong>{numer}</strong> została wysłana do KSeF ({profile.ksef.srodowisko}). "
+                                f"Sesja: <code>{ksef_res.get('session_reference')}</code> "
                                 f'<a href="/faktury/upo?session_ref={ksef_res.get("session_reference")}" class="underline font-bold ml-2">Pobierz UPO</a>'
                                 "</div>"
                             )
                         except Exception as ksef_err:
                             alert_html = (
                                 '<div class="p-3 bg-red-50 border border-red-200 text-red-800 rounded-lg text-xs font-medium">'
-                                f'Błąd wysyłki faktury <strong>{numer}</strong> do KSeF: {ksef_err}'
+                                f"Błąd wysyłki faktury <strong>{numer}</strong> do KSeF: {ksef_err}"
                                 "</div>"
                             )
                         break
@@ -614,6 +622,7 @@ async def create_new_invoice(request: Request):
     data_wystawienia = (payload.get("data_wystawienia") or "").strip()
     if not data_wystawienia:
         from datetime import date
+
         data_wystawienia = date.today().isoformat()
 
     typ_str = payload.get("typ", "sprzedaz")
@@ -624,9 +633,7 @@ async def create_new_invoice(request: Request):
     calc_miesiac = parts[1].zfill(2) if len(parts) >= 2 and parts[1].isdigit() else ctx["miesiac"]
 
     if not numer:
-        numer = _generate_next_invoice_number(
-            profile, calc_rok, calc_miesiac, typ, is_draft=(stan == "draft")
-        )
+        numer = _generate_next_invoice_number(profile, calc_rok, calc_miesiac, typ, is_draft=(stan == "draft"))
 
     ksef_status = payload.get("ksef_status", "not-send")
     if ksef_status not in ("not-send", "send"):
@@ -634,7 +641,9 @@ async def create_new_invoice(request: Request):
 
     sprz_data = payload.get("sprzedawca") or {}
     nab_data = payload.get("nabywca") or {}
-    if stan == "ready" and (not sprz_data.get("nip") or not sprz_data.get("nazwa") or not nab_data.get("nip") or not nab_data.get("nazwa")):
+    if stan == "ready" and (
+        not sprz_data.get("nip") or not sprz_data.get("nazwa") or not nab_data.get("nip") or not nab_data.get("nazwa")
+    ):
         raise HTTPException(status_code=400, detail="Dane sprzedawcy i nabywcy (NIP oraz nazwa) są wymagane.")
 
     sprzedawca = InvoiceParty(
@@ -723,9 +732,7 @@ async def create_new_invoice(request: Request):
         uwagi=payload.get("uwagi") or None,
     )
 
-    saved_path = InvoiceStorage.save_non_ksef_invoice(
-        profile, invoice, typ=typ, target_rok=rok, target_miesiac=miesiac
-    )
+    saved_path = InvoiceStorage.save_non_ksef_invoice(profile, invoice, typ=typ, target_rok=rok, target_miesiac=miesiac)
     _save_contractor(profile, nabywca if typ == InvoiceType.SPRZEDAZ else sprzedawca)
 
     original_numer = (payload.get("original_numer") or "").strip()
@@ -894,7 +901,7 @@ async def change_invoice_state(
                         if not sprz.get("nip") or not sprz.get("nazwa") or not nab.get("nip") or not nab.get("nazwa"):
                             alert_html = (
                                 '<div class="p-3 bg-red-50 border border-red-200 text-red-800 rounded-lg text-xs font-medium">'
-                                f'Nie można oznaczyć faktury <strong>{numer}</strong> jako Ready — uzupełnij NIP i nazwę sprzedawcy oraz nabywcy w edytorze.'
+                                f"Nie można oznaczyć faktury <strong>{numer}</strong> jako Ready — uzupełnij NIP i nazwę sprzedawcy oraz nabywcy w edytorze."
                                 "</div>"
                             )
                             break
@@ -945,7 +952,11 @@ async def delete_invoice(
             try:
                 data = json.loads(json_file.read_text(encoding="utf-8"))
                 if data.get("numer") == numer:
-                    if data.get("zrodlo") == "KSEF" or data.get("ksef_status") == "send" or data.get("ksef_numer_referencyjny"):
+                    if (
+                        data.get("zrodlo") == "KSEF"
+                        or data.get("ksef_status") == "send"
+                        or data.get("ksef_numer_referencyjny")
+                    ):
                         continue
                     json_file.unlink(missing_ok=True)
                     xml_pair = json_file.with_suffix(".xml")
