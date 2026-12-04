@@ -5,11 +5,10 @@ na podstawie obiektu Invoice.
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from xml.etree.ElementTree import Element, SubElement, tostring
 from xml.dom import minidom
+from xml.etree.ElementTree import Element, SubElement, tostring
 
 from src.core.invoice import Invoice
-
 
 FA2_NAMESPACE = "http://crd.gov.pl/wzor/2023/06/29/12648/"
 

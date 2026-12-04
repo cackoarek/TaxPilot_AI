@@ -383,6 +383,7 @@ async def send_invoice_to_ksef(
 ):
     """Wysyła fakturę ready do KSeF 2.0 (lub informuje o braku konfiguracji tokena KSeF)."""
     from datetime import datetime
+
     from src.level_1_ingestion.ksef_xml_builder import build_fa2_xml
 
     ctx = get_global_context(request)

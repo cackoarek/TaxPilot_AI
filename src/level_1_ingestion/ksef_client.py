@@ -6,6 +6,7 @@ oraz automatyczną synchronizacją i zapisem faktur w archiwum firmy.
 
 import base64
 import calendar
+import hashlib
 import json
 import os
 import time
@@ -567,8 +568,6 @@ class KSeFClient:
         if resp.status_code != 200:
             raise RuntimeError(f"Błąd pobierania UPO ({resp.status_code}): {resp.text[:300]}")
         return resp.text
-
-        raise requests.HTTPError(f"Przekroczono limit zapytań (429) dla faktury {ksef_number}")
 
     def sync_month_invoices(self, rok: str, miesiac: str) -> Dict[str, Any]:
         """
