@@ -484,6 +484,8 @@ class KSeFClient:
             resp.raise_for_status()
             return resp.text
 
+        raise requests.HTTPError(f"Przekroczono limit zapytań (429) dla faktury {ksef_number}")
+
     def send_invoice_xml(self, xml_content: str) -> Dict[str, Any]:
         """
         Wysyła fakturę XML FA(2) do bramki KSeF 2.0 w ramach sesji interaktywnej online.
@@ -521,7 +523,7 @@ class KSeFClient:
         xml_bytes = xml_content.encode("utf-8")
         xml_hash = base64.b64encode(hashlib.sha256(xml_bytes).digest()).decode("ascii")
         xml_b64 = base64.b64encode(xml_bytes).decode("ascii")
-        send_payload = {
+        send_payload: Dict[str, Any] = {
             "invoiceHash": xml_hash,
             "invoiceSize": len(xml_bytes),
             "invoicePayload": xml_b64,
