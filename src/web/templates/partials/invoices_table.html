@@ -54,7 +54,8 @@
             <th class="p-3 text-right">Netto</th>
             <th class="p-3 text-right">VAT</th>
             <th class="p-3 text-right">Brutto</th>
-            <th class="p-3 text-center">Podgląd</th>
+            <th class="p-3 text-center">Status</th>
+            <th class="p-3 text-center">Akcje</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
@@ -102,33 +103,151 @@
                     </span>
                   {% endif %}
                 </td>
-                <td class="p-3 font-mono text-right font-semibold text-slate-900">
+                <td class="p-3 font-mono text-right font-semibold text-slate-900 whitespace-nowrap">
                   {{ "%.2f"|format(inv.suma_netto|float) }} zł
                 </td>
-                <td class="p-3 font-mono text-right text-slate-600">
+                <td class="p-3 font-mono text-right text-slate-600 whitespace-nowrap">
                   {{ "%.2f"|format(inv.suma_vat|float) }} zł
                 </td>
-                <td class="p-3 font-mono text-right font-bold text-slate-900">
+                <td class="p-3 font-mono text-right font-bold text-slate-900 whitespace-nowrap">
                   {{ "%.2f"|format(inv.suma_brutto|float) }} zł
                 </td>
                 <td class="p-3 text-center">
-                  <button type="button"
-                          hx-get="/api/invoices/preview?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}"
-                          hx-target="#invoice-modal-container"
-                          hx-swap="innerHTML"
-                          hx-select="#invoice-modal"
-                          onclick="openInvoiceModal()"
-                          class="inline-flex items-center space-x-1.5 px-2.5 py-1 text-[11px] font-mono font-medium text-slate-700 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 hover:border-blue-300 rounded-lg transition-colors cursor-pointer shadow-2xs group"
-                          title="Kliknij, aby otworzyć podgląd pliku i treści faktury">
-                    <span class="group-hover:scale-110 transition-transform">📄</span>
-                    <span class="truncate max-w-[130px] inline-block text-left">
-                      {% if inv.plik_zrodlowy %}
-                        {{ inv.plik_zrodlowy.replace('\\', '/').split('/')[-1] }}
-                      {% else %}
-                        XML KSeF
-                      {% endif %}
-                    </span>
-                  </button>
+                  <div class="inline-flex flex-wrap items-center justify-center gap-1 whitespace-nowrap">
+                    {% if inv.stan == 'draft' %}
+                      <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                        Draft
+                      </span>
+                    {% else %}
+                      <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        Ready
+                      </span>
+                    {% endif %}
+                    {% if inv.zrodlo == 'KSEF' or inv.ksef_status == 'send' %}
+                      <span class="px-2 py-0.5 text-[10px] font-medium rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                        KSeF: wysłano
+                      </span>
+                    {% else %}
+                      <span class="px-2 py-0.5 text-[10px] font-medium rounded-full bg-red-50 text-red-700 border border-red-200">
+                        KSeF: brak
+                      </span>
+                    {% endif %}
+                    {% if inv.payment_status == 'paid' %}
+                      <span class="px-2 py-0.5 text-[10px] font-medium rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Opłacona
+                      </span>
+                    {% else %}
+                      <span class="px-2 py-0.5 text-[10px] font-medium rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                        Nieopłacona
+                      </span>
+                    {% endif %}
+                  </div>
+                </td>
+                <td class="p-3 text-center">
+                  <div class="inline-flex items-center space-x-1.5" x-data="{ open: false, posStyle: '' }">
+                    <button type="button"
+                            hx-get="/api/invoices/preview?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}"
+                            hx-target="#invoice-modal-container"
+                            hx-swap="innerHTML"
+                            hx-select="#invoice-modal"
+                            onclick="openInvoiceModal()"
+                            class="px-2.5 py-1 text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer"
+                            title="{% if inv.plik_zrodlowy %}{{ inv.plik_zrodlowy.replace('\\', '/').split('/')[-1] }}{% else %}Podgląd faktury{% endif %}">
+                      Podgląd
+                    </button>
+
+                    {% if inv.stan != 'draft' %}
+                      <a href="/faktury/pdf?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}"
+                         class="px-2.5 py-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors"
+                         title="Pobierz wydruk PDF">
+                        PDF
+                      </a>
+                    {% elif inv.zrodlo != 'KSEF' and inv.ksef_status != 'send' %}
+                      <a href="/faktury/edytuj?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}"
+                         class="px-2.5 py-1 text-[11px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors"
+                         title="Edytuj fakturę">
+                        Edytuj
+                      </a>
+                    {% endif %}
+
+                    <div class="relative" @click.outside="open = false">
+                      <button type="button"
+                              @click="const r = $el.getBoundingClientRect(); const left = Math.max(8, r.right - 192); const openUp = (window.innerHeight - r.bottom) < 250; posStyle = openUp ? `bottom: ${window.innerHeight - r.top + 4}px; left: ${left}px;` : `top: ${r.bottom + 4}px; left: ${left}px;`; open = !open"
+                              class="px-2 py-1 text-[11px] font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap">
+                        Więcej ▾
+                      </button>
+                      <div x-show="open"
+                           x-cloak
+                           style="display: none;"
+                           :style="posStyle"
+                           class="fixed w-48 bg-white rounded-xl shadow-xl border border-slate-200 py-1 z-50 text-left text-xs">
+                        {% if inv.stan == 'draft' %}
+                          <button type="button"
+                                  @click="open = false"
+                                  hx-post="/faktury/zmien-stan?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}&stan=ready&tab={{ tab or 'all' }}"
+                                  hx-target="#invoices-table-container"
+                                  hx-swap="outerHTML"
+                                  class="w-full text-left px-3 py-1.5 text-emerald-700 hover:bg-emerald-50 font-semibold">
+                            ✓ Oznacz jako gotową
+                          </button>
+                        {% endif %}
+
+                        {% if inv.stan != 'draft' %}
+                          <button type="button"
+                                  @click="open = false"
+                                  hx-post="/faktury/oplac?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}&tab={{ tab or 'all' }}"
+                                  hx-target="#invoices-table-container"
+                                  hx-swap="outerHTML"
+                                  class="w-full text-left px-3 py-1.5 text-teal-700 hover:bg-teal-50 font-medium">
+                            {% if inv.payment_status == 'paid' %}↩ Cofnij zapłatę{% else %}💳 Oznacz jako opłaconą{% endif %}
+                          </button>
+                          {% if inv.zrodlo != 'KSEF' and inv.ksef_status != 'send' %}
+                            <button type="button"
+                                    @click="open = false"
+                                    hx-post="/faktury/wyslij-ksef?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}&tab={{ tab or 'all' }}"
+                                    hx-confirm="Czy wysłać fakturę {{ inv.numer }} do KSeF?"
+                                    hx-target="#invoices-table-container"
+                                    hx-swap="outerHTML"
+                                    class="w-full text-left px-3 py-1.5 text-sky-700 hover:bg-sky-50 font-medium">
+                              🚀 Wyślij do KSeF
+                            </button>
+                          {% endif %}
+                          <a href="/faktury/xml?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}"
+                             class="block px-3 py-1.5 text-indigo-700 hover:bg-indigo-50 font-medium">
+                            📄 Pobierz XML FA(2)
+                          </a>
+                          <a href="/faktury/koryguj?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}"
+                             class="block px-3 py-1.5 text-purple-700 hover:bg-purple-50 font-medium">
+                            ✏️ Wystaw korektę (KOR)
+                          </a>
+                        {% endif %}
+
+                        <a href="/faktury/kopiuj?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}"
+                           class="block px-3 py-1.5 text-slate-700 hover:bg-slate-50 font-medium">
+                          📋 Kopiuj (wystaw podobną)
+                        </a>
+
+                        {% if inv.zrodlo != 'KSEF' and inv.ksef_status != 'send' %}
+                          {% if inv.stan != 'draft' %}
+                            <a href="/faktury/edytuj?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}"
+                               class="block px-3 py-1.5 text-amber-800 hover:bg-amber-50 font-medium">
+                              📝 Edytuj fakturę
+                            </a>
+                          {% endif %}
+                          <div class="border-t border-slate-100 my-1"></div>
+                          <button type="button"
+                                  @click="open = false"
+                                  hx-post="/faktury/usun?numer={{ inv.numer|urlencode }}&typ={{ inv.typ.value }}"
+                                  hx-confirm="Czy na pewno chcesz usunąć fakturę {{ inv.numer }}?"
+                                  hx-target="#invoices-table-container"
+                                  hx-swap="outerHTML"
+                                  class="w-full text-left px-3 py-1.5 text-red-700 hover:bg-red-50 font-semibold">
+                            🗑️ Usuń fakturę
+                          </button>
+                        {% endif %}
+                      </div>
+                    </div>
+                  </div>
                 </td>
               </tr>
             {% endfor %}

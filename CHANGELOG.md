@@ -9,6 +9,18 @@ Projekt stosuje [Semantic Versioning](https://semver.org/lang/pl/).
 
 ## [Unreleased]
 
+### Dodane (2026-12-04)
+- **Edytor Nowych Faktur KSeF 2.0 (`/faktury/nowa`, `/faktury/edytuj`, `/faktury/kopiuj`, `/faktury/koryguj`)**:
+  - Przycisk **„Utwórz nową fakturę”** w widoku `/faktury` oraz pełny formularz faktury zgodny z polami KSeF 2.0 (`FA(2)`), obsługujący stany `draft` (niepodlegający księgowaniu) i `ready` oraz statusy KSeF `not-send` / `send`.
+  - **Autonumerowanie faktur** (`DRAFT-YYYY-MM-NNN` dla roboczych, `FV/YYYY/MM/NNN` dla gotowych) oraz bezpieczna edycja ze zmianą numeru (usuwanie poprzedniego pliku JSON).
+  - **Faktury korygujące (`KOR`)** z sekcją danych faktury korygowanej (`nr_faktury_korygowanej`, `data_faktury_korygowanej`, `przyczyna_korekty`) oraz funkcja **„Wystaw podobną”** (`Kopiuj`).
+  - **Słownik kontrahentów** (`firmy/{NIP}/kontrahenci.json`) z automatycznym zapisem i listą wyboru w edytorze, pobieranie danych nabywcy z **Białej Listy MF** po NIP (`/faktury/kontrahent-mf`) oraz domyślny termin płatności (+14 dni).
+  - **Firmowy rachunek bankowy** w `CompanyProfile` i `/ustawienia`, automatycznie podpowiadany na fakturach sprzedaży.
+  - **Generator XML KSeF `FA(2)`** (`src/level_1_ingestion/ksef_xml_builder.py`, `GET /faktury/xml`) oraz **Generator wydruku PDF** (`src/level_1_ingestion/invoice_pdf_builder.py`, `GET /faktury/pdf`).
+  - **Wysyłka do KSeF 2.0 i pobieranie UPO** (`KSeFClient.send_invoice_xml`, `KSeFClient.fetch_session_upo`, `POST /faktury/wyslij-ksef`, `GET /faktury/upo`).
+  - **Status płatności i Audit Log** (`payment_status`, `payment_date`, `audit_log`, `POST /faktury/oplac`) oraz blokada usuwania faktur wysłanych do KSeF.
+  - Uporządkowana tabela `/faktury` z kolumną **Status**, przyciskami akcji (**Podgląd**, **PDF** / **Edytuj**) oraz automatycznie pozycjonowanym menu rozwijanym **Więcej ▾**.
+
 ---
 
 ## [0.3.0] – 2026-12-01

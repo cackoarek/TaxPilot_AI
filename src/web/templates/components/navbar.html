@@ -14,9 +14,12 @@
         <form action="/firmy/switch" method="POST" class="inline-flex items-center">
           <input type="hidden" name="redirect_url" value="{{ request.url.path }}">
           <div class="relative inline-block text-left">
-            <select name="nip" onchange="if(this.value==='__NEW__'){ window.location.href='/firmy/nowa'; } else { this.form.submit(); }" 
+            <select name="nip" onchange="if(this.value==='__NEW__'){ window.location.href='/firmy/nowa'; } else if(this.value) { this.form.submit(); }" 
                     style="color-scheme: dark;"
                     class="dark-select bg-slate-800 text-slate-100 text-xs font-semibold rounded-lg px-3 py-1.5 border border-slate-700 hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer">
+              {% if not profile %}
+                <option value="" disabled selected class="bg-slate-800 text-slate-400">-- Wybierz firmę --</option>
+              {% endif %}
               <optgroup label="Zarejestrowane firmy" class="bg-slate-900 text-slate-400 font-semibold">
                 {% for comp in all_companies %}
                   <option value="{{ comp.nip }}" class="bg-slate-800 text-slate-100 py-1" {% if profile and profile.nip == comp.nip %}selected{% endif %}>

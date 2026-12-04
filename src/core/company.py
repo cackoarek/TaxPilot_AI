@@ -158,6 +158,7 @@ class CompanyProfile:
     kody_pkd: List[str] = field(default_factory=list)
     regon: Optional[str] = None
     adres: Optional[str] = None
+    rachunek_bankowy: Optional[str] = None
     llm: Dict[str, Any] = field(default_factory=dict)
     _custom_path: Optional[Path] = field(default=None, repr=False)
 
@@ -210,6 +211,7 @@ class CompanyProfile:
             kody_pkd=list(data.get("kody_pkd", [])),
             regon=data.get("regon"),
             adres=data.get("adres"),
+            rachunek_bankowy=data.get("rachunek_bankowy"),
             llm=llm_data,
         )
 
