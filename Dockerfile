@@ -6,7 +6,7 @@
 # Nie wymaga instalacji żadnych zewnętrznych narzędzi OS ani CLI na hoście.
 # ==============================================================================
 
-FROM python:3.10-slim
+FROM python:3.15-slim
 
 # Podstawowe zmienne środowiskowe Pythona
 ENV PYTHONDONTWRITEBYTECODE=1 \
