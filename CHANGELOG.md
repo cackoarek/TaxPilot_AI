@@ -9,6 +9,11 @@ Projekt stosuje [Semantic Versioning](https://semver.org/lang/pl/).
 
 ## [Unreleased]
 
+### Zmienione (2026-12-21)
+- **Migracja API Białej Listy MF na nową domenę (`wykazpodatnikowvat.mf.gov.pl`)**:
+  - W związku z wyłączeniem starej domeny `wl-api.mf.gov.pl` przez Ministerstwo Finansów (od 1 grudnia 2026 r.), zaktualizowano endpointy `MF_API_URL` i `MF_CHECK_URL` w `src/level_1_ingestion/company_fetcher.py` na `https://wykazpodatnikowvat.mf.gov.pl/api/search/nip` oraz `https://wykazpodatnikowvat.mf.gov.pl/api/check/nip`.
+  - Zaktualizowano dokumentację endpointu Białej Listy MF w skillu `.agents/skills/inicjalizacja-firmy/SKILL.md`.
+
 ### Dodane (2026-12-04)
 - **Edytor Nowych Faktur KSeF 2.0 (`/faktury/nowa`, `/faktury/edytuj`, `/faktury/kopiuj`, `/faktury/koryguj`)**:
   - Przycisk **„Utwórz nową fakturę”** w widoku `/faktury` oraz pełny formularz faktury zgodny z polami KSeF 2.0 (`FA(2)`), obsługujący stany `draft` (niepodlegający księgowaniu) i `ready` oraz statusy KSeF `not-send` / `send`.

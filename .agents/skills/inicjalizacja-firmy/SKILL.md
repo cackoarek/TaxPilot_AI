@@ -34,7 +34,7 @@ Agent prosi użytkownika o podanie 10-cyfrowego numeru NIP jego działalności.
 
 Po otrzymaniu NIP, agent automatycznie odpytuje rejestry publiczne:
 1. **Biała Lista Podatników VAT (Ministerstwo Finansów):**
-   * Endpoint: `https://wl-api.mf.gov.pl/api/search/nip/{NIP}?date={YYYY-MM-DD}`
+   * Endpoint: `https://wykazpodatnikowvat.mf.gov.pl/api/search/nip/{NIP}?date={YYYY-MM-DD}`
    * **Zaleta:** Publiczne, oficjalne API MF, **nie wymaga żadnych kluczy ani rejestracji**.
    * **Pobrane dane:** Pełna oficjalna nazwa firmy, adres rejestrowy/siedziba, numer REGON, status podatnika VAT (Czynny / Zwolniony).
 2. **Hurtownia Danych CEIDG (dane.biznes.gov.pl):**
