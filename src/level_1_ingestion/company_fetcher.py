@@ -18,8 +18,8 @@ class CompanyFetcher:
     Pobiera dane rejestrowe firmy na podstawie numeru NIP z rejestrów publicznych.
     """
 
-    MF_API_URL = "https://wl-api.mf.gov.pl/api/search/nip"
-    MF_CHECK_URL = "https://wl-api.mf.gov.pl/api/check/nip"
+    MF_API_URL = "https://wykazpodatnikowvat.mf.gov.pl/api/search/nip"
+    MF_CHECK_URL = "https://wykazpodatnikowvat.mf.gov.pl/api/check/nip"
     CEIDG_API_URL = "https://dane.biznes.gov.pl/api/ceidg/v2/firmy"
 
     @staticmethod
