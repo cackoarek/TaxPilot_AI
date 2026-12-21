@@ -5,7 +5,7 @@ lxml>=6.2.1
 signxml>=5.4.0
 python-dotenv>=1.0.0
 reportlab>=3.6.0
-pypdf>=7.3.1
+pypdf>=7.4.1
 
 # Warstwa Webowa (FastAPI + Jinja2 + HTMX)
 fastapi>=0.110.0
